@@ -10,6 +10,16 @@ export async function openPdf(path: string, size?: 'A4' | 'A5') {
   } catch (e) { tab?.close(); throw e; }
 }
 
+/** Opens a PDF the server draws from what we send (e.g. a template preview before saving). */
+export async function openPdfFrom(path: string, body: object) {
+  const tab = window.open('', '_blank');
+  try {
+    const url = URL.createObjectURL(await apiBlob(path, body));
+    if (tab) tab.location.href = url; else window.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (e) { tab?.close(); throw e; }
+}
+
 /** Downloads a server file (CSV, PDF…) with the sign-in token. */
 export async function downloadFile(path: string, filename: string) {
   const blob = await apiBlob(path);

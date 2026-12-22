@@ -1,20 +1,36 @@
-import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { AuthUser } from '@ajay/shared';
 import { CurrentUser, RequirePermission, Roles } from '../../common/decorators';
-import { RateHistoryQueryDto, SetRateDto } from './dto/rate.dto';
+import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
+import { ClearBranchRateDto, CurrentRatesQueryDto, RateHistoryQueryDto, SetBranchRateDto, SetRateDto } from './dto/rate.dto';
 import { RatesService } from './rates.service';
 
 @Controller('rates')
 export class RatesController {
   constructor(private svc: RatesService) {}
 
-  @Get('current') current() { return this.svc.current(); } // any signed-in user (POS needs it)
+  /** Any signed-in user (POS needs it). With ?branchId= it is what that branch really uses (own override, else head office). */
+  @Get('current') current(@Query() q: CurrentRatesQueryDto) { return this.svc.current(q.branchId); }
 
   @Get('history') @Roles('ADMIN', 'OWNER') history(@Query() q: RateHistoryQueryDto) { return this.svc.history(q); }
 
+  /** Admin: head-office rate for every branch without an override. */
   @Post() @RequirePermission('rate.set')
   async set(@Body() dto: SetRateDto, @CurrentUser() u: AuthUser, @Req() req: any) {
-    req.auditBefore = await this.svc.latest(dto.metal, dto.kind, dto.karat); // previous rate goes into the audit trail
+    req.auditBefore = await this.svc.latestGlobal(dto.metal, dto.kind, dto.karat); // previous rate goes into the audit trail
     return this.svc.set(dto, u.id);
+  }
+
+  /** Branch owner / admin: this branch's own selling rate (BranchScopeGuard keeps an owner to their own branches). */
+  @Post('branch/:branchId') @RequirePermission('rate.branch.set')
+  async setBranch(@Param('branchId', ParseObjectIdPipe) branchId: string, @Body() dto: SetBranchRateDto, @CurrentUser() u: AuthUser, @Req() req: any) {
+    req.auditBefore = await this.svc.latest(dto.metal, 'SALE', dto.karat, undefined, undefined, branchId);
+    return this.svc.setBranch(branchId, dto, u.id);
+  }
+
+  @Post('branch/:branchId/clear') @RequirePermission('rate.branch.set')
+  async clearBranch(@Param('branchId', ParseObjectIdPipe) branchId: string, @Body() dto: ClearBranchRateDto, @CurrentUser() u: AuthUser, @Req() req: any) {
+    req.auditBefore = await this.svc.latest(dto.metal, 'SALE', dto.karat, undefined, undefined, branchId);
+    return this.svc.clearBranch(branchId, dto, u.id);
   }
 }

@@ -19,6 +19,7 @@ export class CreateProductDto {
   @IsString() @MinLength(2) name: string;
   @IsOptional() @IsString() @MinLength(2) shortName?: string;
   @IsOptional() @Matches(/^[A-Za-z0-9-]{3,24}$/) sku?: string; // auto-generated when omitted
+  @IsOptional() @IsBoolean() huidRequired?: boolean;
   @IsMongoId() categoryId: string;
   @IsMongoId() subcategoryId: string;
   @IsIn(METALS) metal: 'GOLD' | 'SILVER' | 'DIAMOND';
@@ -26,8 +27,8 @@ export class CreateProductDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) purityPct?: number; // gold: defaults from karat
   @IsInt() @Min(1) grossMg: number;
   @IsOptional() @IsInt() @Min(0) netMg?: number; // defaults to grossMg
-  @IsIn(['PER_GRAM', 'FLAT', 'PERCENT']) makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT';
-  @IsInt() @Min(0) makingValue: number;
+  @IsOptional() @IsIn(['PER_GRAM', 'FLAT', 'PERCENT']) makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  @IsOptional() @IsInt() @Min(0) makingValue: number;
   @IsOptional() @IsInt() @Min(0) stoneValuePaise?: number;
   @IsOptional() @Matches(/^\d{4,8}$/) hsn?: string;
 }

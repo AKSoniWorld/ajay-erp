@@ -60,7 +60,7 @@ export function priceExchangeItems(inputs: ExchangeInput[], rates: RateMap): Pri
 
 export interface PricingInput {
   lines: { name: string; sku: string; metalValue: Paise; making: Paise }[];
-  gstRatePct?: number; exchanges?: ExchangeItem[]; dairyAdjustment?: Paise; dairyAvailable?: Paise;
+  gstRatePct?: number; exchanges?: ExchangeItem[]; dairyAdjustment?: Paise; dairyAvailable?: Paise; goldAdjustment?: Paise; loyaltyAdjustment?: Paise; metalAccountAdjustment?: Paise;
   discountPaise?: Paise;
 }
 /** Order: jewellery + making + GST Ã¢Ë†â€™ old gold Ã¢Ë†â€™ old silver = subtotal; Ã¢Ë†â€™ dairy = payable; rounded to whole rupees (difference = roundOff). */
@@ -139,14 +139,25 @@ export function calculate(input: PricingInput) {
   if (dairy > (input.dairyAvailable ?? 0)) throw new Error('Dairy adjustment exceeds ledger balance');
   if (dairy > Math.max(subtotal, 0)) throw new Error('Dairy adjustment exceeds payable');
 
-  const exactPayable = subtotal - dairy;
+  const gold = input.goldAdjustment ?? 0;
+  if (gold < 0) throw new Error('Gold adjustment cannot be negative');
+  if (gold > Math.max(subtotal - dairy, 0)) throw new Error('Gold entitlement used is more than the payable amount');
+
+  const metalAccount = input.metalAccountAdjustment ?? 0;
+  if (metalAccount < 0) throw new Error('Metal account adjustment cannot be negative');
+  if (metalAccount > Math.max(subtotal - dairy - gold, 0)) throw new Error('Metal from the customer\'s account is worth more than the payable amount');
+  const loyalty = input.loyaltyAdjustment ?? 0;
+  if (loyalty < 0) throw new Error('Loyalty adjustment cannot be negative');
+  if (loyalty > Math.max(subtotal - dairy - gold - metalAccount, 0)) throw new Error('Loyalty points used are worth more than the payable amount');
+
+  const exactPayable = subtotal - dairy - gold - metalAccount - loyalty;
   const finalPayable = roundToRupee(exactPayable);
 
   return {
     jewellery, making, taxableBeforeDiscount, discountPaise, discountAppliedPaise,
     makingAfterDiscount, jewelleryAfterDiscount, makingDiscountPaise, productDiscountPaise,
     discountTaxablePaise, taxable, gstRate, cgst, sgst, gst, grossTotal,
-    goldExchange, silverExchange, subtotal, dairy, exactPayable,
+    goldExchange, silverExchange, subtotal, dairy, gold, metalAccount, loyalty, exactPayable,
     roundOff: finalPayable - exactPayable, finalPayable,
   };
 }
@@ -158,7 +169,14 @@ export interface QuoteProduct {
 /** The same quote the server's POS builds (lines, totals, priced old metal) Ã¢â‚¬â€ used while offline. Throws the server's messages. */
 export function buildQuote(a: {
   products: Record<string, QuoteProduct>; saleRates: RateMap; exchangeRates: RateMap;
-  lines: { productId: string; qty?: number }[]; exchanges?: ExchangeInput[];
+  // lines: { productId: string; qty?: number }[]; exchanges?: ExchangeInput[];
+  lines: {
+  productId: string;
+  qty?: number;
+  makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  makingValue?: number;
+}[]; exchanges?: ExchangeInput[];
+
   dairyAdjustment?: Paise; dairyAvailable?: Paise; discountPaise?: Paise; taxMode?: 'GST' | 'NON_GST';
 }) {
   const ids = a.lines.map(l => l.productId);
@@ -168,10 +186,24 @@ export function buildQuote(a: {
     if (!p || p.active === false) throw new Error(`Product ${it.productId} is unavailable`);
     const key = p.metal === 'GOLD' ? (p.karat ? `GOLD_${p.karat}K` : undefined) : p.metal === 'SILVER' ? 'SILVER' : undefined;
     if (p.metal === 'GOLD' && !key) throw new Error(`${p.sku} has no karat set`);
+    // const qty = it.qty ?? 1;
+    // const priced = priceLine(p, qty, key ? a.saleRates[key]?.ratePerGramPaise : undefined, key?.replace('_', ' '));
+        if ((it.makingType === undefined) !== (it.makingValue === undefined)) {
+      throw new Error('Making charge method and value must be supplied together');
+    }
     const qty = it.qty ?? 1;
-    const priced = priceLine(p, qty, key ? a.saleRates[key]?.ratePerGramPaise : undefined, key?.replace('_', ' '));
+    const pricingProduct = it.makingType !== undefined
+      ? { ...p, makingType: it.makingType, makingValue: it.makingValue! }
+      : p;
+    const rateUsed = key ? a.saleRates[key]?.ratePerGramPaise : undefined;
+    const priced = priceLine(pricingProduct, qty, rateUsed, key?.replace('_', ' '));
+
     return { productId: p._id, name: p.name, sku: p.sku, hsn: p.hsn, metal: p.metal, karat: p.karat, purityPct: p.purityPct,
-      grossMg: p.grossMg, netMg: p.netMg, qty, ...priced };
+     // grossMg: p.grossMg, netMg: p.netMg, qty, ...priced };
+      grossMg: p.grossMg, netMg: p.netMg, qty,
+      makingType: pricingProduct.makingType, makingValue: pricingProduct.makingValue,
+      ...(rateUsed && { ratePerGramPaise: rateUsed }),
+      ...priced };
   });
   const exchanges = priceExchangeItems(a.exchanges ?? [], a.exchangeRates);
   const totals = calculate({

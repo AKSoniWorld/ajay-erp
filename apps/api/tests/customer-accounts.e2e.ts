@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
+import { Types } from 'mongoose';
 import { financialYearCode } from '../src/engines/numbering';
 
 let app: INestApplication, mongo: MongoMemoryReplSet, ledgerModel: any;
@@ -99,7 +100,7 @@ describe('Customer accounts – advance', () => {
     expect(st.items[1].kind).toBe('ADVANCE_RECEIPT');
     expect(await view(i1)).toMatchObject({ advanceAdjusted: 2_000_000, amountReceived: BILL - 2_000_000, balanceDue: 0, netPayable: BILL });
     expect((await http().post(`/api/v1/pos/invoices/${i1}/credit-note`).set(auth(owner))
-      .send({ reason: 'x', refunds: [{ mode: 'UPI', amountPaise: BILL }] }).expect(400)).body.message).toMatch(/advance/);
+      .send({ reason: 'advance test', refunds: [{ mode: 'UPI', amountPaise: BILL }] }).expect(400)).body.message).toMatch(/advance/);
   });
 });
 
@@ -157,7 +158,7 @@ describe('Customer accounts – refunds, totals, internal records', () => {
   });
   it('every balance reconciles with its append-only statement', async () => {
     const a = await account(owner);
-    const net = async (account: string) => (await ledgerModel.find({ customerId: anita, account }).lean())
+    const net = async (account: string) => (await ledgerModel.find({ customerId: new Types.ObjectId(anita), account }).lean())
       .reduce((s: number, e: any) => s + e.delta, 0);
     expect(await net('ADVANCE')).toBe(a.advance.balancePaise);
     expect(await net('DUE')).toBe(a.due.balancePaise);

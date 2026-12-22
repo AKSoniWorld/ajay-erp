@@ -1,6 +1,6 @@
 import type { Permission, Role } from '@ajay/shared';
 import { hasPermission } from '@ajay/shared';
-import { ArrowLeftRight, BarChart3, Boxes, Building2, Coins, FileText, Gem, LayoutDashboard, PiggyBank, Receipt, RefreshCw, ScrollText, Truck, UserCog, Users } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, BellRing, BookOpen, Boxes, Building2, Coins, FileText, Gem, Hammer, HardDrive, Landmark, LayoutDashboard, MessageSquare, PiggyBank, Receipt, RefreshCw, ScrollText, Star, Truck, UserCog, Users } from 'lucide-react';
 //import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -23,18 +23,29 @@ export const NAV: NavGroup[] = [
     { to: '/pos', label: 'New bill', icon: Receipt, perm: 'invoice.create', hint: 'F1' },
     { to: '/invoices', label: 'Bills', icon: FileText, perm: 'invoice.create' },
     { to: '/customers', label: 'Customers', icon: Users, perm: 'invoice.create' },
-    { to: '/dairy', label: 'Dairy savings', icon: PiggyBank, perm: 'dairy.collect' }] },
+    { to: '/dairy', label: 'Dairy savings', icon: PiggyBank, perm: 'dairy.collect' },
+    { to: '/gold', label: 'Gold entitlements', icon: Coins, perm: 'gold.convert' },
+    { to: '/raw-metal', label: 'Raw metal', icon: Coins, roles: ['ADMIN', 'OWNER'] },
+    { to: '/diamonds', label: 'Diamonds', icon: Gem, perm: 'diamond.manage' },
+    { to: '/loans', label: 'Loans', icon: Landmark, perm: 'loan.manage' },
+    { to: '/reminders', label: 'Reminders', icon: BellRing, perm: 'invoice.create' }] },
   { title: 'Stock', items: [
     { to: '/products', label: 'Products', icon: Gem, perm: 'product.read' },
     { to: '/inventory', label: 'Stock by branch', icon: Boxes, perm: 'product.read' },
     { to: '/transfers', label: 'Transfers', icon: ArrowLeftRight, perm: 'transfer.create' },
-    { to: '/suppliers', label: 'Suppliers & purchases', icon: Truck, perm: 'supplier.manage' }] },
+    { to: '/suppliers', label: 'Suppliers & purchases', icon: Truck, perm: 'supplier.manage' },
+    { to: '/karigar', label: 'Karigars', icon: Hammer, perm: 'karigar.manage' }] },
   { title: 'Money', items: [
     { to: '/rates', label: 'Rates', icon: Coins },
+    { to: '/daybook', label: 'Day book & cash', icon: BookOpen, roles: ['ADMIN', 'OWNER'] },
     { to: '/reports', label: 'Reports', icon: BarChart3, perm: 'report.view' }] },
   { title: 'Admin', items: [
     { to: '/branches', label: 'Branches', icon: Building2, perm: 'branch.manage' },
     { to: '/users', label: 'Staff', icon: UserCog, perm: 'user.manage' },
+    { to: '/templates', label: 'Invoice template', icon: FileText, perm: 'template.manage' },
+    { to: '/system', label: 'Backups & system', icon: HardDrive, roles: ['ADMIN'] },
+    { to: '/messages', label: 'Messages (SMS)', icon: MessageSquare, perm: 'message.send' },
+    { to: '/loyalty', label: 'Loyalty points', icon: Star, perm: 'loyalty.adjust' },
     { to: '/sync', label: 'Sync review', icon: RefreshCw, roles: ['ADMIN', 'OWNER'] },
     { to: '/audit', label: 'Audit trail', icon: ScrollText, perm: 'audit.view' }] },
 ];

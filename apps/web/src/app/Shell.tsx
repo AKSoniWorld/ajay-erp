@@ -1,6 +1,7 @@
 import { LogOut } from 'lucide-react';
 import { useEffect } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { BackupBanner } from '@/features/system/BackupStatus';
 import { SyncPill } from '@/features/sync/SyncPill';
 import { startSync } from '@/offline/sync';
 import { RateStrip } from '@/features/rates/RateStrip';
@@ -51,6 +52,7 @@ export function Shell() {
             {groups.flatMap(g => g.items).map(i => <NavLink key={i.to} to={i.to} end={i.to === '/'} className={linkCls}><i.icon size={16} />{i.label}</NavLink>)}
           </nav>
           <main className="min-h-0 flex-1 overflow-y-auto">
+            {user?.role === 'ADMIN' && <BackupBanner />}
             {allowed ? <Outlet /> : <div className="p-6"><h1 className="font-display text-2xl">Not available</h1><p className="mt-2 text-sm text-muted">Your role does not have access to this screen.</p></div>}
           </main>
         </div>

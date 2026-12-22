@@ -12,7 +12,11 @@ export class Invoice {
   @Prop({ type: Types.ObjectId, index: true }) customerId?: Types.ObjectId;
   /** Priced lines (qty-multiplied paise): productId,name,sku,hsn,metal,purityPct,grossMg,netMg,qty,metalValue,stoneValue,making */
   @Prop({ type: [Object], default: [] }) lines: any[];
-  @Prop({ type: Object, default: {} }) rates: Record<string, { rateId: string; ratePerGramPaise: number }>;
+  /** Rate actually applied per grade, frozen with the bill: { GOLD_22K: { rateId, ratePerGramPaise, source: GLOBAL|BRANCH|MANUAL, baseRatePerGramPaise?, overriddenBy? } } */
+  @Prop({ type: Object, default: {} }) rates: Record<string, { rateId: string; ratePerGramPaise: number; source?: 'GLOBAL' | 'BRANCH' | 'MANUAL'; baseRatePerGramPaise?: number; overriddenBy?: string }>;
+  /** Draft only: rates typed in by an authorised user for this bill (paise/g by grade). Kept so the draft prices the same when it is finalized. */
+  @Prop({ type: Object }) rateOverrides?: Record<string, number>;
+  @Prop({ type: Types.ObjectId }) rateOverrideBy?: Types.ObjectId;
   @Prop({ type: Object }) totals: any;               // pricing.engine output (minus internal exchangeDetail)
   @Prop({ type: [Object], default: [] }) payments: { mode: 'CASH' | 'UPI' | 'CARD'; amountPaise: number; ref?: string }[];
   @Prop({ type: [Types.ObjectId], default: [] }) exchangeIds: Types.ObjectId[];
@@ -22,6 +26,14 @@ export class Invoice {
   /** INTERNAL: dairy balance used on this bill [{schemeId, amountPaise}]. Customer copy shows the total amount only. */
   @Prop({ type: [Object], default: [] }) dairy: { schemeId: string; amountPaise: number; confirmForfeitBonus?: boolean }[];
   @Prop({ type: [Types.ObjectId], default: [] }) dairyLedgerIds: Types.ObjectId[];
+  /** INTERNAL: gold entitlement used on this bill [{entitlementId, entitlementNo, karat, goldMg, lockedRatePaise, invoiceRatePaise, valuePaise}] — frozen at finalize. */
+  @Prop({ type: [Object], default: [] }) gold: { entitlementId: string; entitlementNo: string; karat: number; goldMg: number; lockedRatePaise: number; invoiceRatePaise: number; valuePaise: number }[];
+  @Prop({ type: [Types.ObjectId], default: [] }) goldLedgerIds: Types.ObjectId[];
+  /** Loyalty points used on this bill {points, valuePaise}, and points this bill earned. */
+  @Prop({ type: Object }) loyalty?: { points: number; valuePaise: number };
+  @Prop({ default: 0 }) loyaltyEarned: number;
+  /** Gold taken from the customer's metal account to pay for this bill: fine weight, the price per fine gram used, and its value. */
+  @Prop({ type: Object }) metalAccount?: { metal: 'GOLD'; fineMg: number; ratePerFineGramPaise: number; valuePaise: number };
   @Prop({ default: 0 }) advancePaise: number;   // customer advance applied to this bill
   @Prop({ default: 0 }) duePaise: number;       // left unpaid on this bill (sale on credit)
   @Prop({ type: Types.ObjectId }) dairyLedgerId?: Types.ObjectId;               // Phase 5

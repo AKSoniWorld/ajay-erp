@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto';
 import { mkdir, unlink, writeFile } from 'fs/promises';
 import { join } from 'path';
 import * as QRCode from 'qrcode';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { env } from '../../config';
 import { escapeRegex } from '../../common/dto/page-query.dto';
 import { CategoriesService } from './categories.service';
@@ -32,13 +32,13 @@ export class ProductsService {
     private categories: CategoriesService,
   ) {}
 
-  private async nextSku(metal: keyof typeof PREFIX) {
+  private async nextSku(metal: keyof typeof PREFIX, session?: ClientSession) {
     const p = PREFIX[metal];
-    const c = await this.counters.findOneAndUpdate({ _id: `sku:${p}` }, { $inc: { seq: 1 } }, { new: true, upsert: true });
+    const c = await this.counters.findOneAndUpdate({ _id: `sku:${p}` }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
     return `${p}-${String(c.seq).padStart(6, '0')}`;
   }
 
-  async create(dto: CreateProductDto, actorId: string) {
+  async create(dto: CreateProductDto, actorId: string, session?: ClientSession) {
     await this.categories.assertPair(dto.categoryId, dto.subcategoryId);
     const netMg = dto.netMg ?? dto.grossMg;
     if (netMg > dto.grossMg) throw new BadRequestException('netMg cannot exceed grossMg');
@@ -48,13 +48,14 @@ export class ProductsService {
       if (!karat) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
       purityPct ??= karat === 22 ? 91.6 : karat === 18 ? 75 : 100;   // 24K = 100%, 22K = 91.6%, 18K = 75%
     } else if (purityPct === undefined) throw new BadRequestException('purityPct is required for silver and diamond');
-    const sku = (dto.sku ?? (await this.nextSku(dto.metal))).toUpperCase();
+    const sku = (dto.sku ?? (await this.nextSku(dto.metal, session))).toUpperCase();
     try {
-      return await this.model.create({
+      const [created] = await this.model.create([{
         ...dto, purityPct, karat, sku, netMg, shortName: dto.shortName ?? dto.name.slice(0, 16),
         categoryId: new Types.ObjectId(dto.categoryId), subcategoryId: new Types.ObjectId(dto.subcategoryId),
         qrPayload: QR_PREFIX + sku, createdBy: new Types.ObjectId(actorId),
-      });
+      }], { session });
+      return created;
     } catch (e: any) {
       if (e.code === 11000) throw new ConflictException('SKU already exists');
       throw e;

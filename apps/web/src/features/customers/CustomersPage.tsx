@@ -31,9 +31,10 @@ export function CustomersPage() {
 
 /** Add or edit a customer. */
 export function CustomerForm({ customer, onClose, onSaved }: { customer?: any; onClose: () => void; onSaved: (c: any) => void }) {
-  const [name, setName] = useState(customer?.name ?? ''), [mobile, setMobile] = useState(customer?.mobile ?? ''), [address, setAddress] = useState(customer?.address ?? ''), [remarks, setRemarks] = useState(customer?.remarks ?? '');
+  const [name, setName] = useState(customer?.name ?? ''), [mobile, setMobile] = useState(customer?.mobile ?? ''), [address, setAddress] = useState(customer?.address ?? ''), [remarks, setRemarks] = useState(customer?.remarks ?? ''),
+    [dob, setDob] = useState<string>(customer?.dob ?? ''), [anniversary, setAnniversary] = useState<string>(customer?.anniversary ?? ''), [optOut, setOptOut] = useState<boolean>(!!customer?.smsOptOut);
   const save = useMutation({
-    mutationFn: () => api(customer ? `/customers/${customer._id}` : '/customers', { method: customer ? 'PATCH' : 'POST', body: { name: name.trim(), mobile, address, remarks } }),
+    mutationFn: () => api(customer ? `/customers/${customer._id}` : '/customers', { method: customer ? 'PATCH' : 'POST', body: { name: name.trim(), mobile, address, remarks, dob: dob || null, anniversary: anniversary || null, smsOptOut: optOut } }),
     onSuccess: onSaved,
   });
   return (
@@ -42,6 +43,11 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: any; o
         <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} /></Field>
         <Field label="Mobile number"><Input inputMode="numeric" maxLength={10} value={mobile} onChange={e => setMobile(e.target.value.replace(/\D/g, ''))} /></Field>
         <Field label="Address"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Birthday" hint="For greetings"><Input type="date" value={dob} onChange={e => setDob(e.target.value)} /></Field>
+          <Field label="Anniversary"><Input type="date" value={anniversary} onChange={e => setAnniversary(e.target.value)} /></Field>
+        </div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={optOut} onChange={e => setOptOut(e.target.checked)} />Do not send this customer SMS</label>
         <Field label="Remarks"><Input value={remarks} onChange={e => setRemarks(e.target.value)} /></Field>
         {save.error && <p className="text-sm text-danger" role="alert">{(save.error as Error).message}</p>}
         <Button type="submit" variant="primary" className="w-full" busy={save.isPending} disabled={name.trim().length < 2 || !/^[6-9]\d{9}$/.test(mobile)}>Save</Button>

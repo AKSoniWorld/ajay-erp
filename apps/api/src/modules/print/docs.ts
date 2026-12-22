@@ -1,8 +1,9 @@
 import { amountInWords } from '../../common/utils/money';
+import { DEFAULT_INVOICE_TEMPLATE, InvoiceTemplateConfig, sanitizeTemplate } from '@ajay/shared';
 import { STATE_CODES } from './state-codes';
 
 export type Paper = 'A4' | 'A5';
-export interface DocOpts { symbol: string; font: string; draft?: boolean; paper?: Paper }
+export interface DocOpts { symbol: string; font: string; draft?: boolean; paper?: Paper; template?: Partial<InvoiceTemplateConfig> }
 /** Printable width in points (A4 = 595pt, A5 = 420pt wide, i.e. half of A4) and page margins. */
 const LAYOUT = { A4: { width: 539, margins: [28, 28, 28, 44] }, A5: { width: 375, margins: [22, 22, 22, 38] } } as const;
 
@@ -13,6 +14,17 @@ const dateStr = (d: any) => new Date(d).toLocaleDateString('en-GB', { timeZone: 
 const grams = (mg?: number) => (mg === undefined || mg === null ? '' : (mg / 1000).toFixed(3));
 const gradeOf = (i: any) => (i.karat ? `${i.karat}K` : i.purityPct !== undefined ? `${i.purityPct}%` : '');
 const th = (text: string, alignment = 'left') => ({ text, style: 'th', alignment });
+/** Rate per gram: whole rupees show no decimals, otherwise two (e.g. 7,001.23). */
+const ratePg = (paise?: number) => (paise === undefined || paise === null ? '' : (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 }));
+/** How the making charge was worked out, shown under the item name. */
+const makingNote = (i: any) => {
+  if (!i.makingType || i.makingValue === undefined) return '';
+  const v = i.makingType === 'PERCENT' ? `${(i.makingValue / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}% of metal value`
+    : i.makingType === 'PER_GRAM' ? `Rs. ${ratePg(i.makingValue)}/g` : 'fixed';
+  return `Making: ${v}`;
+};
+const compactLines = { hLineWidth: (i: number, node: any) => (i === 0 || i === node.table.body.length ? 0 : 0.5), vLineWidth: () => 0, hLineColor: () => '#bbbbbb',
+  paddingLeft: () => 2, paddingRight: () => 2, paddingTop: () => 2, paddingBottom: () => 2 };
 const row = (label: string, value: string, extra: object = {}) =>
   [{ text: label, alignment: 'right', ...extra }, { text: value, alignment: 'right', ...extra }];
 
@@ -26,11 +38,15 @@ const styles = {
  * so gross/less/net weight, purity and rate of OLD metal and dairy details can never appear here.
  */
 export function buildInvoiceDoc(view: any, o: DocOpts) {
+  const T = o.template ? sanitizeTemplate(o.template) : DEFAULT_INVOICE_TEMPLATE;      // what the owner chose to change; the defaults are today's invoice
   const paper: Paper = o.paper ?? 'A4', L = LAYOUT[paper], small = paper === 'A5';
-  const invoiceInr = (paise: number) =>
-    `${paise < 0 ? '-' : ''}${o.symbol} ${Math.round(Math.abs(paise) / 100).toLocaleString('en-IN')}`;
+  const invoiceInr = (paise: number) => {
+    const rupees = Math.round(Math.abs(paise) / 100);
+    return `${paise < 0 && rupees > 0 ? '-' : ''}${o.symbol} ${rupees.toLocaleString('en-IN')}`;      // no "-Rs. 0" for a round-off under 50 paise
+  };
   const m = (p: number) => invoiceInr(p);
   const doc = view.document, br = view.branch, cu = view.customer;
+  const shop = T.shopName || br.name;
   const isCN = doc.type === 'CREDIT_NOTE';
   const nonGst = doc.taxMode === 'NON_GST';   // bill of supply: no GST charged
   const title = doc.status === 'DRAFT' ? (nonGst ? 'DRAFT BILL OF SUPPLY' : 'DRAFT INVOICE')
@@ -42,8 +58,11 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
   const taxable = view.taxable ?? (taxableBeforeDiscount - (view.discountTaxablePaise ?? discountPaise));
   const half = String(view.gst.ratePct / 2);
   const code = STATE_CODES[br.state ?? ''] ?? '';
+  const scale = T.fontScale === 'SMALL' ? 0.9 : T.fontScale === 'LARGE' ? 1.12 : 1;
+  const st = { ...styles, title: { ...styles.title, color: T.accentColor }, th: { ...styles.th, fillColor: T.tableHeaderFill } };
 
   const totals: any[] = [
+    ...(view.jewelleryTotal !== undefined ? [row('Jewellery value', m(view.jewelleryTotal)), row('Making charges', m(view.makingTotal ?? 0))] : []),
     row('Taxable value', m(taxableBeforeDiscount)),
     ...(discountDisplayPaise ? [row(nonGst ? 'Less: Discount' : 'Less: Discount (incl. GST)', m(-discountDisplayPaise))] : []),
     ...(discountDisplayPaise ? [row('Taxable after discount', m(taxable), { bold: true })] : []),
@@ -60,58 +79,80 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
   if (view.oldGoldFineWeightMg) totals.push(row('Old Gold Jama (fine weight)', `${grams(view.oldGoldFineWeightMg)} g`, { italics: true }));
   if (view.oldSilverFineWeightMg) totals.push(row('Old Silver Jama (fine weight)', `${grams(view.oldSilverFineWeightMg)} g`, { italics: true }));
   if (view.dairyAdjustment) totals.push(row('Less: Dairy Adjustment', m(-view.dairyAdjustment)));
+  if (view.metalAccountAdjustment) totals.push(row(`Less: Metal from your account${view.metalAccountFineMg ? ` (${grams(view.metalAccountFineMg)} g fine gold)` : ''}`, m(-view.metalAccountAdjustment)));
+  if (view.loyaltyAdjustment) totals.push(row(`Less: Loyalty points${view.loyaltyRedeemedPoints ? ` (${view.loyaltyRedeemedPoints})` : ''}`, m(-view.loyaltyAdjustment)));
+  // gold entitlement used: weight and purity, valued at this bill's rate for that purity
+  for (const g of view.goldRedemptions ?? []) totals.push(row(`Less: Gold entitlement ${(g.goldMg / 1000).toFixed(3)} g ${g.karat}K @ ${ratePg(g.invoiceRatePaise)}/g`, m(-g.valuePaise)));
   if (view.roundOff) totals.push(row('Round off', m(view.roundOff)));
   totals.push(row(isCN ? 'REFUND DUE' : 'NET PAYABLE', m(view.netPayable), { bold: true, fontSize: 11 }));
   if (view.advanceAdjusted) totals.push(row('Advance adjusted', m(view.advanceAdjusted)));
   if (view.amountReceived) totals.push(row('Amount received', m(view.amountReceived)));
   if (view.balanceDue) totals.push(row('Balance due', m(view.balanceDue), { bold: true }));
 
+  // item table: the legally needed columns (#, description, HSN, amount) always; the others as the template says
+  const R = (text: string) => ({ text, alignment: 'right' });
+  type Col = { head: any; w: number | string; cell: (i: any, n: number) => any };
+  const gross: Col = { head: th(small ? 'Gross' : 'Gross g', 'right'), w: small ? 32 : 40, cell: i => R(grams(i.grossWeightMg)) };
+  const net: Col = { head: th(small ? 'Net' : 'Net g', 'right'), w: small ? 28 : 40, cell: i => R(grams(i.netWeightMg)) };
+  const cols: Col[] = [
+    { head: th('#'), w: small ? 10 : 16, cell: (_i, n) => String(n + 1) },
+    { head: th('Description'), w: '*', cell: i => ({ stack: [{ text: i.name, bold: true }, ...(T.columns.sku ? [{ text: i.sku, style: 'small' }] : []), ...(T.columns.makingNote && makingNote(i) ? [{ text: makingNote(i), style: 'small' }] : []),
+      ...(i.diamond?.summary ? [{ text: `Stones: ${i.diamond.summary}`, style: 'small' }] : []),
+      ...(i.huids?.length ? [{ text: `HUID: ${i.huids.join(', ')}`, style: 'small', bold: true }] : [])] }) },
+    { head: th('HSN'), w: small ? 26 : 36, cell: i => i.hsn ?? '' },
+    ...(T.columns.karat ? [{ head: th('Karat'), w: small ? 24 : 28, cell: (i: any) => gradeOf(i) }] : []),
+    ...(T.columns.weights === 'BOTH' ? [gross, net] : T.columns.weights === 'NET' ? [net] : []),
+    ...(T.columns.ratePerGram ? [{ head: th('Rate/g', 'right'), w: small ? 34 : 50, cell: (i: any) => R(ratePg(i.ratePerGramPaise)) }] : []),
+    ...(T.columns.making ? [{ head: th('Making', 'right'), w: small ? 32 : 50, cell: (i: any) => R(i.making !== undefined ? ratePg(Math.round(i.making / 100) * 100) : '') }] : []),
+    ...(T.columns.qty ? [{ head: th('Qty', 'right'), w: small ? 16 : 20, cell: (i: any) => R(String(i.qty ?? 1)) }] : []),
+    { head: th('Amount', 'right'), w: small ? 46 : 62, cell: i => R(m(i.amount)) },
+  ];
+  const logo = T.logo ? { image: T.logo, fit: small ? [44, 44] : [60, 60] } : undefined;
+
   return {
-    pageSize: paper, pageMargins: [...L.margins], defaultStyle: { font: o.font, fontSize: small ? 7.5 : 9 }, styles,
+    pageSize: paper, pageMargins: [...L.margins], defaultStyle: { font: o.font, fontSize: (small ? 7.5 : 9) * scale }, styles: st,
     info: { title: `${title} ${doc.number ?? ''}`.trim() },
     ...(o.draft && { watermark: { text: 'DRAFT', color: '#888888', opacity: 0.15, bold: true } }),
     content: [
       { columns: [
+        ...(logo && T.logoPosition === 'LEFT' ? [{ width: 'auto', ...logo, margin: [0, 0, 8, 0] }] : []),
         { width: '*', stack: [
-          { text: br.name, style: 'h1' }, { text: br.address ?? '' },
+          { text: shop, style: 'h1' }, ...(T.tagline ? [{ text: T.tagline, italics: true, style: 'small' }] : []), { text: br.address ?? '' },
+          ...T.extraHeaderLines.map(x => ({ text: x })),
           ...(br.whatsappNumber ? [{ text: `Mobile: ${br.whatsappNumber}` }] : []),
           ...(!nonGst && br.gstin ? [{ text: `GSTIN: ${br.gstin}`, bold: true }] : []),
           { text: `State: ${br.state ?? ''}${code ? ` (${code})` : ''}` }] },
         { width: 'auto', stack: [
           { text: title, style: 'title', alignment: 'right' },
-          { qr: doc.number ?? 'DRAFT', fit: small ? 48 : 64, alignment: 'right', margin: [0, 4, 0, 0] }] },
+          ...(T.subtitle ? [{ text: T.subtitle, style: 'small', alignment: 'right' }] : []),
+          ...(T.showQr ? [{ qr: doc.number ?? 'DRAFT', fit: small ? 48 : 64, alignment: 'right', margin: [0, 4, 0, 0] }] : []),
+          ...(logo && T.logoPosition === 'RIGHT' ? [{ ...logo, alignment: 'right', margin: [0, 4, 0, 0] }] : [])] },
       ] },
-      { canvas: [{ type: 'line', x1: 0, y1: 4, x2: L.width, y2: 4, lineWidth: 0.7 }], margin: [0, 2, 0, 6] },
+      { canvas: [{ type: 'line', x1: 0, y1: 4, x2: L.width, y2: 4, lineWidth: 0.7, lineColor: T.accentColor }], margin: [0, 2, 0, 6] },
       { columns: [
         { width: '*', stack: [
           { text: 'Billed to', style: 'small' },
-          ...(cu?.id ? [{ text: `Customer ID: ${cu.id}` }] : []),
+          ...(T.showCustomerId && cu?.id ? [{ text: `Customer ID: ${cu.id}` }] : []),
           { text: cu?.name ?? 'Walk-in customer', bold: true },
           ...(cu?.mobile ? [{ text: `Mobile: ${cu.mobile}` }] : []),
           ...(cu?.address ? [{ text: cu.address }] : [])] },
         { width: 'auto', stack: [
-          { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? 'Ã¢â‚¬â€'}`, bold: true, alignment: 'right' },
+          { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? '-'}`, bold: true, alignment: 'right' },
           { text: `Date: ${dateStr(doc.date)}`, alignment: 'right' },
           ...(nonGst ? [] : [{ text: `Place of supply: ${br.state ?? ''}${code ? ` (${code})` : ''}`, alignment: 'right' }]),
           ...(doc.againstInvoice ? [{ text: `Against invoice: ${doc.againstInvoice}`, alignment: 'right' }] : [])] },
       ], margin: [0, 0, 0, 8] },
-      { table: { headerRows: 1, widths: small ? [12, '*', 28, 24, 36, 36, 16, 54] : [16, '*', 38, 32, 44, 44, 22, 66], body: [
-        [th('#'), th('Description'), th('HSN'), th('Karat'), th('Gross g', 'right'), th('Net g', 'right'), th('Qty', 'right'), th('Amount', 'right')],
-        ...items.map((i, n) => [
-          String(n + 1),
-          { stack: [{ text: i.name, bold: true }, { text: i.sku, style: 'small' }] },
-          i.hsn ?? '', gradeOf(i),
-          { text: grams(i.grossWeightMg), alignment: 'right' }, { text: grams(i.netWeightMg), alignment: 'right' },
-          { text: String(i.qty ?? 1), alignment: 'right' }, { text: m(i.amount), alignment: 'right' }]),
-      ] }, layout: 'lightHorizontalLines' },
+      { table: { headerRows: 1, widths: cols.map(c => c.w), body: [cols.map(c => c.head), ...items.map((i, n) => cols.map(c => c.cell(i, n)))] }, layout: compactLines },
       { columns: [{ width: '*', text: '' }, { width: small ? 200 : 250, table: { widths: ['*', 'auto'], body: totals }, layout: 'noBorders' }], margin: [0, 8, 0, 6] },
-      { text: `Amount in words: ${amountInWords(view.netPayable)}`, bold: true, margin: [0, 2, 0, 4] },
+      ...(T.showAmountInWords ? [{ text: `Amount in words: ${amountInWords(view.netPayable)}`, bold: true, margin: [0, 2, 0, 4] }] : []),
       ...(view.remarks ? [{ text: `Remarks: ${view.remarks}`, margin: [0, 0, 0, 4] }] : []),
       ...(nonGst ? [{ text: 'This is a bill of supply. No GST has been charged on this bill.', bold: true, margin: [0, 4, 0, 0] }] : []),
-      { text: 'Certified that the particulars given above are true and correct. Goods once sold will be exchanged only as per shop policy. Subject to local jurisdiction.', style: 'small', margin: [0, 6, 0, 18] },
-      { columns: [{ text: 'Customer signature', style: 'small' }, { stack: [{ text: `For ${br.name}`, alignment: 'right', bold: true }, { text: 'Authorised signatory', alignment: 'right', style: 'small', margin: [0, 22, 0, 0] }] }] },
+      ...(T.bankDetails ? [{ text: 'Bank details', style: 'small', bold: true, margin: [0, 6, 0, 0] }, { text: T.bankDetails, style: 'small' }] : []),
+      ...(T.termsText ? [{ text: T.termsText, style: 'small', margin: [0, 6, 0, 18] }] : [{ text: '', margin: [0, 0, 0, 18] }]),
+      { columns: [{ text: T.signatureLeft, style: 'small' }, { stack: [{ text: `For ${shop}`, alignment: 'right', bold: true }, { text: T.signatureRight, alignment: 'right', style: 'small', margin: [0, 22, 0, 0] }] }] },
+      ...(T.footerNote ? [{ text: T.footerNote, alignment: 'center', bold: true, margin: [0, 14, 0, 0] }] : []),
     ],
-    footer: (page: number, pages: number) => ({ text: `Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, margin: [0, 12, 0, 0] }),
+    ...(T.showPageNumbers && { footer: (page: number, pages: number) => ({ text: `Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, margin: [0, 12, 0, 0] }) }),
   };
 }
 

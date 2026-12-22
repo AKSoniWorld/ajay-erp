@@ -2,18 +2,20 @@ export const ROLES = ['ADMIN', 'OWNER', 'STAFF'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const PERMISSIONS = [
-  'branch.manage', 'user.manage', 'rate.set', 'audit.view', 'dashboard.ho',
+  'branch.manage', 'user.manage', 'rate.set', 'rate.branch.set', 'audit.view', 'dashboard.ho',
   'report.view', 'report.all',
   'product.read', 'product.write', 'inventory.write',
-  'invoice.create', 'invoice.finalize', 'invoice.void', 'exchange.edit',
+  'invoice.create', 'invoice.finalize', 'invoice.void', 'invoice.rate.edit', 'exchange.edit',
   'transfer.create', 'transfer.approve',
   'dairy.create', 'dairy.collect', 'dairy.adjust',
+  'gold.convert', 'gold.redeem', 'gold.reverse',
   'supplier.manage',
+  'message.send', 'message.configure', 'loyalty.adjust', 'loan.manage', 'karigar.manage', 'cash.entry', 'cash.close', 'template.manage', 'diamond.manage', 'metal.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 const ADMIN_ONLY: Permission[] = ['branch.manage', 'user.manage', 'rate.set', 'audit.view',
-  'dashboard.ho', 'report.all', 'dairy.adjust'];
+  'dashboard.ho', 'report.all', 'dairy.adjust', 'gold.reverse', 'message.configure', 'loyalty.adjust'];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ADMIN: PERMISSIONS,
@@ -29,3 +31,6 @@ export const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 export const GSTIN_REGEX = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 
 export * from './pricing';
+export * from './offline';
+export * from './invoice-template';
+export * from './whatsapp';

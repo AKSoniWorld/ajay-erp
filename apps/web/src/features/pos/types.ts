@@ -1,8 +1,20 @@
 export interface SearchItem {
   _id: string; name: string; sku: string; metal: 'GOLD' | 'SILVER' | 'DIAMOND'; karat?: number; purityPct: number;
-  grossMg: number; netMg: number; qty: number;       // qty = stock at the selected branch
+  grossMg: number; netMg: number; qty: number;
+  makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  makingValue?: number;
+  huidRequired?: boolean;
 }
-export interface CartLine { productId: string; name: string; sku: string; karat?: number; metal: string; netMg: number; qty: number; stock: number }
+
+export interface CartLine {
+  productId: string; name: string; sku: string; karat?: number; metal: string;
+  netMg: number; qty: number; stock: number;
+  makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  makingValue?: number;
+  huidRequired?: boolean;
+  huids?: string[];
+}
+
 export interface CustomerLite { _id: string; name: string; mobile: string; isNew?: boolean }   // isNew = made while offline, created on the server when the bill syncs
 export interface PayRow { mode: 'CASH' | 'UPI' | 'CARD'; text: string }
 export const gradeLabel = (i: { metal: string; karat?: number; purityPct?: number }) =>

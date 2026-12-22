@@ -34,15 +34,32 @@ When the web app exists: `docker compose -f docker-compose.prod.yml --profile we
 Demo data (never in production): `SEED_DEMO=true docker compose -f docker-compose.prod.yml exec api node dist/seed.js`.
 
 ## 4. Backups and restore
-- The `backup` service writes `backups/ajay-<date>.gz` (database) and `backups/uploads-<date>.tgz` (product photos) **every 24 h** and keeps `BACKUP_KEEP_DAYS` (14) days.
-- **Copy them off the server** every day (a backup on the same disk is not a backup): `rclone`/`rsync` to Google Drive, S3 or another machine.
-- Restore the database:
-  ```bash
-  docker compose -f docker-compose.prod.yml exec -T mongo mongorestore --archive --gzip --drop < backups/ajay-2026-10-30-0300.gz
-  tar xzf backups/uploads-2026-10-30-0300.tgz -C /var/lib/docker/volumes/ajay-erp_uploads/_data   # photos
-  docker compose -f docker-compose.prod.yml restart api
-  ```
-- **Test a restore on a spare machine every month.**
+
+The `backup` container (script: `docker/backup.sh`) makes one backup a day: a database dump and an archive of the product photos, written to `./backups/`.
+
+**What it checks.** After every run it makes sure the dump is not empty and is a real database archive, and that the photo archive can be read back. A failed or damaged run is never kept and **never deletes anything**. After a good run it removes sets older than `BACKUP_KEEP_DAYS` (14), but always keeps the newest `BACKUP_MIN_KEEP` (3) whatever their age. After a failure it tries again in 15 minutes.
+
+**How you know it works.**
+- In the app, an admin sees **Backups & system** (menu) with the last good backup, and a red strip across the top of every page if backups fail or no good backup has been made for 36 hours.
+- `docker compose -f docker-compose.prod.yml ps` shows the `backup` container as *unhealthy* when the last run failed.
+- `cat backups/status.json` has the details.
+
+**Keep a copy somewhere else.** A backup on the same disk is lost with the disk. Two options:
+1. *Automatic*: use any S3-compatible storage (Backblaze B2, Wasabi, AWS). Put the `OFFSITE_*` values in `.env` and run `docker compose -f docker-compose.prod.yml --profile offsite up -d`. It copies the backups every 6 hours; a failed copy shows in the app.
+2. *Manual*: copy `./backups/` to a pen drive or another computer every week.
+
+**Encrypt (recommended if the copy leaves the shop).** Set `BACKUP_PASSPHRASE` in `.env` and restart the `backup` container. Every file is then AES-256 encrypted (`*.gz.enc`, `*.tgz.enc`). **Write the passphrase down and keep it safe: without it a backup cannot be opened.**
+
+**Restore** (this replaces the current data):
+```sh
+# 1. look at what you have
+ls -lh backups/
+# 2. restore the database (and photos) from one backup set; it asks you to type RESTORE
+BACKUP_PASSPHRASE=...   scripts/restore.sh backups/ajay-2026-12-01-030000.gz[.enc] backups/uploads-2026-12-01-030000.tgz[.enc]
+```
+The script first opens and checks the files and stops with "Nothing was changed" if the passphrase is wrong or a file is damaged. Then it restores and restarts the app.
+
+**Test it once a month.** Restore the latest backup on a spare computer (or a second copy of the stack) and open a few recent bills. A backup you have never restored is only a hope.
 
 ## 5. Upgrading and rolling back
 ```bash

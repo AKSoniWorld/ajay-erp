@@ -229,6 +229,42 @@ export class DairyService {
     return { items: items.map(e => ({ ...e, schemeNo: no.get(String(e.schemeId)) })), total, page, limit };
   }
 
+  // ---------- gold conversion (rate cut) — used by the gold module inside its own transaction ----------
+  /** What the gold module needs to know about a scheme (no writes). */
+  async forGold(schemeId: string, session?: ClientSession) {
+    const s = await this.schemes.findById(schemeId).session(session ?? null);
+    if (!s) throw new NotFoundException('Scheme not found');
+    return { _id: s._id, schemeNo: s.schemeNo, customerId: s.customerId, branchId: s.branchId, balancePaise: s.balancePaise, forfeitsBonus: this.forfeitsBonus(s) };
+  }
+
+  /** Guarded debit of the scheme balance (so the same money can never be converted or redeemed twice) + dairy ledger line. */
+  async convertToGold(i: { schemeId: string; amountPaise: number; confirmForfeitBonus?: boolean; entitlementNo: string; goldMg: number; karat: number; actorId: string },
+    session: ClientSession) {
+    const s = await this.schemes.findById(i.schemeId).session(session);
+    if (!s) throw new NotFoundException('Scheme not found');
+    const forfeit = this.forfeitsBonus(s);
+    if (forfeit && !i.confirmForfeitBonus)
+      throw new BadRequestException({ code: 'BONUS_FORFEIT', message: `Converting scheme ${s.schemeNo} before it is complete cancels its bonus. Confirm to continue.` });
+    const upd = await this.schemes.findOneAndUpdate({ _id: s._id, balancePaise: { $gte: i.amountPaise } },
+      { $inc: { balancePaise: -i.amountPaise } }, { new: true, session });
+    if (!upd) throw new BadRequestException(`Amount exceeds the balance of scheme ${s.schemeNo}`);
+    if (forfeit) await this.schemes.updateOne({ _id: s._id, bonusForfeitedAt: { $exists: false } }, { $set: { bonusForfeitedAt: new Date() } }, { session });
+    const [e] = await this.ledger.create([{ schemeId: s._id, direction: 'DEBIT', kind: 'GOLD_CONVERSION', amountPaise: i.amountPaise,
+      balanceAfter: upd.balancePaise, note: `Converted to ${(i.goldMg / 1000).toFixed(3)} g ${i.karat}K gold (${i.entitlementNo})${forfeit ? ' — bonus cancelled' : ''}`,
+      createdBy: oid(i.actorId) }], { session });
+    return { ledgerId: e._id as Types.ObjectId, forfeitedBonus: forfeit, balanceAfter: upd.balancePaise };
+  }
+
+  /** Admin reversal of an unused conversion: the money goes back to the scheme. */
+  async reverseGoldConversion(i: { schemeId: string; amountPaise: number; restoreBonus: boolean; entitlementNo: string; actorId: string }, session: ClientSession) {
+    const upd = await this.schemes.findOneAndUpdate({ _id: oid(i.schemeId) },
+      { $inc: { balancePaise: i.amountPaise }, ...(i.restoreBonus && { $unset: { bonusForfeitedAt: 1 } }) }, { new: true, session });
+    if (!upd) throw new NotFoundException('Scheme not found');
+    const [e] = await this.ledger.create([{ schemeId: upd._id, direction: 'CREDIT', kind: 'GOLD_REVERSAL', amountPaise: i.amountPaise,
+      balanceAfter: upd.balancePaise, note: `Gold conversion ${i.entitlementNo} reversed`, createdBy: oid(i.actorId) }], { session });
+    return { ledgerId: e._id as Types.ObjectId };
+  }
+
   // ---------- admin correction ----------
   manualAdjust(dto: ManualAdjustDto, user: AuthUser) {
     return this.conn.transaction(async session => {

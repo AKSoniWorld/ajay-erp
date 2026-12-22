@@ -12,7 +12,7 @@ import { Field, Input, inputCls } from '@/components/ui/Field';
 import { num } from '@/features/pos/types';
 import { TagDialog } from './TagDialog';
 
-const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '' };
+const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false };
 type F = typeof blank;
 const mg = (s: string) => Math.round(num(s) * 1000);
 
@@ -48,7 +48,6 @@ export function ProductForm() {
   },
   onError: e => setErr((e as Error).message),
 });
-
 const addSubcategory = useMutation({
   mutationFn: () => api<any>('/subcategories', {
     method: 'POST',
@@ -69,14 +68,13 @@ const addSubcategory = useMutation({
   },
   onError: e => setErr((e as Error).message),
 });
-
   const product = useQuery({ queryKey: ['product', id], queryFn: () => api(`/products/${id}`), enabled: !!id });
   const p = product.data;
   useEffect(() => {
     if (!p) return;
     setF({ name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId, metal: p.metal, karat: String(p.karat ?? 22),
       purity: String(p.purityPct ?? 92.5), gross: String(p.grossMg / 1000), net: String(p.netMg / 1000), makingType: p.makingType,
-      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '' });
+      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired });
     QRCode.toDataURL(p.qrPayload, { margin: 1, width: 180, errorCorrectionLevel: 'M' }).then(setQr);
   }, [p]);
 
@@ -84,12 +82,14 @@ const addSubcategory = useMutation({
   const body = () => ({
     name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), categoryId: f.categoryId, subcategoryId: f.subcategoryId, metal: f.metal,
     ...(f.metal === 'GOLD' ? { karat: Number(f.karat) } : { purityPct: num(f.purity) }),
-    grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross), makingType: f.makingType,
-    makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),   // % → basis points, ₹ → paise
-    stoneValuePaise: rupeesToPaise(num(f.stone)), ...(f.hsn && { hsn: f.hsn }),
+        grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross),
+    ...(f.making.trim() !== '' ? {
+      makingType: f.makingType,
+      makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),
+    } : {}),
+    stoneValuePaise: rupeesToPaise(num(f.stone)), huidRequired: f.huidRequired, ...(f.hsn && { hsn: f.hsn }),
   });
-  const valid = f.name.trim().length >= 2 && f.categoryId && f.subcategoryId && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross)) && f.making !== '';
-
+  const valid = f.name.trim().length >= 2 && f.categoryId && f.subcategoryId && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
   const save = useMutation({
     mutationFn: async () => {
       setErr('');
@@ -226,9 +226,10 @@ const addSubcategory = useMutation({
         {f.metal === 'GOLD'
           ? <Field label="Karat" hint="Decides which gold rate prices this piece"><select disabled={dis} className={inputCls} value={f.karat} onChange={e => set('karat', e.target.value)}><option value="24">24K (100%)</option><option value="22">22K (91.6%)</option><option value="18">18K (75%)</option></select></Field>
           : <Field label="Purity %" hint="Shown on the tag and bill"><Input disabled={dis} inputMode="decimal" value={f.purity} onChange={e => set('purity', e.target.value)} /></Field>}
+        <label className="col-span-full flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" disabled={dis} checked={f.huidRequired} onChange={e => setF(x => ({ ...x, huidRequired: e.target.checked }))} /><span>Make HUID compulsory on the bill for this item<span className="block text-xs text-muted">Leave this off and HUID stays optional: you can still record HUIDs from the Stock page and pick them on a bill. Tick it only if this item must never be sold without one.</span></span></label>
         <Field label="Gross weight (g)"><Input disabled={dis} inputMode="decimal" value={f.gross} onChange={e => set('gross', e.target.value)} /></Field>
         <Field label="Net metal weight (g)" hint="Weight without stones. Leave empty if the same as gross." error={f.net && mg(f.net) > mg(f.gross) ? 'Net cannot be more than gross' : undefined}><Input disabled={dis} inputMode="decimal" value={f.net} onChange={e => set('net', e.target.value)} /></Field>
-        <Field label="Making charge is">
+        <Field label="Making charge (Optional)">
           <select disabled={dis} className={inputCls} value={f.makingType} onChange={e => set('makingType', e.target.value)}>
             <option value="PER_GRAM">₹ per gram of net weight</option><option value="FLAT">A fixed ₹ amount per piece</option><option value="PERCENT">% of the metal value</option></select></Field>
         <Field label={f.makingType === 'PERCENT' ? 'Making (%)' : f.makingType === 'PER_GRAM' ? 'Making (₹ per gram)' : 'Making (₹)'}><Input disabled={dis} inputMode="decimal" value={f.making} onChange={e => set('making', e.target.value)} /></Field>

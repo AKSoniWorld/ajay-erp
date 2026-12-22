@@ -90,6 +90,17 @@ export class AccountsService {
       invoiceNumber: ref.invoiceNumber, createdBy: oid(ref.userId) }, session);
   }
 
+  // ---------- gold rate-lock (used by the gold module in its own transaction; same guarded move) ----------
+  advanceToGold(customerId: string, amount: number, ref: { entitlementNo: string; branchId: string; userId: string }, session: ClientSession) {
+    return this.move(customerId, 'ADVANCE', -amount, { kind: 'ADVANCE_TO_GOLD', ref: ref.entitlementNo, branchId: oid(ref.branchId),
+      note: `Locked as gold (${ref.entitlementNo})`, createdBy: oid(ref.userId) }, session);
+  }
+  /** Gold lock reversed, or the part of a payment too small to buy 1 mg: back into the ordinary advance. */
+  advanceFromGold(customerId: string, amount: number, ref: { entitlementNo: string; branchId: string; userId: string; note: string }, session: ClientSession) {
+    return this.move(customerId, 'ADVANCE', amount, { kind: 'ADVANCE_FROM_GOLD', ref: ref.entitlementNo, branchId: oid(ref.branchId),
+      note: ref.note, createdBy: oid(ref.userId) }, session);
+  }
+
   // ---------- due (credit sales) ----------
   addDue(customerId: string, amount: number, ref: { invoiceId: string; invoiceNumber: string; userId: string }, session: ClientSession) {
     return this.move(customerId, 'DUE', amount, { kind: 'DUE_CREATED', invoiceId: oid(ref.invoiceId),
@@ -141,7 +152,7 @@ export class AccountsService {
     ]);
     const sale = groups.find(g => g._id === 'SALE'), cn = groups.find(g => g._id === 'CREDIT_NOTE');
     const out: Record<string, unknown> = {
-      customer: { _id: customer._id, name: customer.name, mobile: customer.mobile },
+      customer: { _id: customer._id, name: customer.name, mobile: customer.mobile, smsOptOut: !!customer.smsOptOut },
       advance: { balancePaise: acct?.advancePaise ?? 0 },
       due: { balancePaise: acct?.duePaise ?? 0 },
       dairy: { balancePaise: schemes.reduce((s, x) => s + x.balancePaise, 0), schemes },

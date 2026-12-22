@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
+import { Types } from 'mongoose';
 
 // Suppliers are settled in CASH and in FINE gold/silver. Purity: 24K = 100%, 22K = 91.6%, 18K = 75%.
 // Cash ↔ fine conversions use the 24K gold / silver MARKET rate.
@@ -37,6 +38,7 @@ beforeAll(async () => {
   app = mod.createNestApplication(); configureApp(app); await app.init();
   ledgerModel = app.get(getModelToken(SupplierLedger.name));
 
+
   admin = await login('9876543210', 'Admin@12345');
   branchA = (await http().post('/api/v1/branches').set(auth(admin)).send({ code: 'RNC1', name: 'Main', invoicePrefix: 'RNC1' })).body._id;
   const mk = (n: string, m: string, r: string) => http().post('/api/v1/users').set(auth(admin)).send({ name: n, mobile: m, password: 'Pass@12345', role: r, branchIds: [branchA] });
@@ -68,7 +70,11 @@ describe('Purity table and market rates', () => {
 
 describe('Purchases settled in fine weight', () => {
   it('the purchase list names the supplier', async () => {
-    await purchase({ items: [{ description: 'Packing', qty: 1, unitCostPaise: 1000 }] }).expect(201);
+    const listSupplier = (await http().post('/api/v1/suppliers').set(auth(owner))
+      .send({ name: 'List Test Supplier', mobile: '9111111112' }).expect(201)).body._id;
+    await http().post('/api/v1/purchases').set(auth(owner))
+      .send({ supplierId: listSupplier, branchId: branchA, billDate: new Date().toISOString(),
+        items: [{ description: 'Packing', qty: 1, unitCostPaise: 1000 }] }).expect(201);
     const list = await http().get('/api/v1/purchases').set(auth(owner)).expect(200);
     expect(typeof list.body.items[0].supplierName).toBe('string');
   });
@@ -141,7 +147,7 @@ describe('Rate cut: converting what we owe between cash and fine', () => {
 
 describe('Integrity', () => {
   it('each account’s ledger adds up to its balance and cannot be edited', async () => {
-    const rows = await ledgerModel.find({ supplierId: supplier }).lean();
+    const rows = await ledgerModel.find({ supplierId: new Types.ObjectId(supplier) }).lean();
     const net = (a: string) => rows.filter((r: any) => r.account === a).reduce((s: number, r: any) => s + r.delta, 0);
     expect([net('CASH'), net('GOLD'), net('SILVER')]).toEqual(await bal());
     await expect(ledgerModel.updateOne({}, { delta: 1 })).rejects.toThrow('append-only');

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
-import { AuthUser } from '@ajay/shared';
+import { AuthUser, hasPermission } from '@ajay/shared';
 //import { CASH_LIMIT_PAISE } from '../../common/constants';
 import { canonicalJson } from '../../common/utils/canonical-json';
 import { formatINR } from '../../common/utils/money';
@@ -19,9 +19,16 @@ import { AccountsService } from '../accounts/accounts.service';
 import { PdfService } from '../print/pdf.service';
 import { DairyService } from '../dairy/dairy.service';
 import { DairyUseDto } from '../dairy/dto/dairy.dto';
+import { GoldService } from '../gold/gold.service';
+import { DiamondService } from '../diamond/diamond.service';
+import { HuidService } from '../huid/huid.service';
+import { TemplatesService } from '../print/templates.service';
+import { LoyaltyService } from '../loyalty/loyalty.service';
+import { MetalService } from '../metal/metal.service';
+import { GoldUseDto } from '../gold/dto/gold.dto';
 import { ExchangeService } from '../exchange/exchange.service';
 import { InventoryService } from '../inventory/inventory.service';
-import { RatesService } from '../rates/rates.service';
+import { EffectiveRate, RatesService } from '../rates/rates.service';
 import {
   CancelDto, CreateDraftDto, CreditNoteDto, FinalizeDto, InvoiceQueryDto, LineDto, QuoteDto,
   SearchQueryDto, UpdateDraftDto,
@@ -29,6 +36,11 @@ import {
 import { Invoice } from './invoice.schema';
 
 const sum = (xs: { amountPaise: number }[]) => xs.reduce((s, x) => s + x.amountPaise, 0);
+const MAX_MANUAL_RATE_GAP = 0.25;   // a rate typed on a bill may differ from the branch's rate by at most 25% (typo guard)
+const SALE_GRADES = ['GOLD_24K', 'GOLD_22K', 'GOLD_18K', 'SILVER'];
+interface BuildExtra { branchId?: string; rateOverrides?: Record<string, number>; overriddenBy?: string; gold?: GoldUseDto[]; loyaltyPoints?: number; metalAccountFineMg?: number }
+const cleanOverrides = (ov?: Record<string, number | undefined> | null): Record<string, number> =>
+  Object.fromEntries(Object.entries(ov ?? {}).filter(([, v]) => typeof v === 'number' && v > 0)) as Record<string, number>;
 const negate = (t: Record<string, any>) => Object.fromEntries(Object.entries(t).map(([k, v]) =>
   [k, typeof v === 'number' && k !== 'gstRate' ? (v === 0 ? 0 : -v) : v]));
 const toExInputs = (xs: any[] = []): ExchangeInput[] => xs.map(e => ({
@@ -40,6 +52,9 @@ export function computeHash(d: any): string {
     number: d.number, type: d.type, taxMode: d.taxMode ?? 'GST', branchId: d.branchId, customerId: d.customerId, lines: d.lines,
     exchanges: d.exchanges ?? [], dairy: d.dairy ?? [], advancePaise: d.advancePaise ?? 0, duePaise: d.duePaise ?? 0, totals: d.totals, payments: d.payments, rates: d.rates ?? {},
     creditNoteOf: d.creditNoteOf ?? null, finalizedAt: d.finalizedAt,
+    ...(d.gold?.length ? { gold: d.gold } : {}),
+    ...(d.loyalty?.points ? { loyalty: d.loyalty } : {}),
+    ...(d.metalAccount?.fineMg ? { metalAccount: d.metalAccount } : {}),   // only when gold was used, so seals of older invoices stay valid
   })).digest('hex');
 }
 
@@ -58,7 +73,7 @@ export class PosService {
     @InjectConnection() private conn: Connection,
     private rates: RatesService, private inventory: InventoryService, private branches: BranchesService,
     private customers: CustomersService, private productsSvc: ProductsService, private exchange: ExchangeService,
-    private dairy: DairyService, private accounts: AccountsService, private pdf: PdfService,
+    private dairy: DairyService, private accounts: AccountsService, private pdf: PdfService, private gold: GoldService, private loyalty: LoyaltyService, private huid: HuidService, private templates: TemplatesService, private diamond: DiamondService, private metal: MetalService,
   ) {}
 
   // ---------------- access ----------------
@@ -98,27 +113,66 @@ export class PosService {
    * Sale lines: net weight Ãƒâ€” grade rate. Old metal: fine weight (net Ãƒâ€” purity%) Ãƒâ€” exchange rate.
    */
   private async build(items: LineDto[], exchangeInputs: ExchangeInput[] = [], dairyInputs: DairyUseDto[] = [], advancePaise = 0,
-    session?: ClientSession, customerId?: string, taxMode: 'GST' | 'NON_GST' = 'GST', asOf?: Date, discountPaise = 0) {
+    session?: ClientSession, customerId?: string, taxMode: 'GST' | 'NON_GST' = 'GST', asOf?: Date, discountPaise = 0, extra: BuildExtra = {}) {
     const ids = items.map(i => i.productId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Duplicate product lines; increase qty instead');
     const prods = await this.products.find({ _id: { $in: ids } }).session(session ?? null).lean();
     const byId = new Map(prods.map(p => [String(p._id), p]));
-    const rates = await this.rates.currentSale(session, asOf);
+    // Branch rate (own override, else head office), then any rate typed in for this bill by an authorised user.
+    const overrides = cleanOverrides(extra.rateOverrides);
+    const rates = this.applyRateOverrides(await this.rates.currentSale(session, asOf, extra.branchId), overrides, extra.overriddenBy);
 
-    const lines = items.map(it => {
+    // const lines = items.map(it => {
+    //   const p = byId.get(it.productId);
+    //   if (!p || !p.active) throw new BadRequestException(`Product ${it.productId} is unavailable`);
+    //   const qty = it.qty ?? 1;
+    //   let priced;
+    //   const key = p.metal === 'GOLD' ? (p.karat ? `GOLD_${p.karat}K` : undefined) : p.metal === 'SILVER' ? 'SILVER' : undefined;
+    //   if (p.metal === 'GOLD' && !key) throw new BadRequestException(`${p.sku} has no karat set`);
+    //   try { priced = priceLine(p, qty, key ? rates[key]?.ratePerGramPaise : undefined, key?.replace('_', ' ')); }
+    //   catch (e: any) { throw new BadRequestException(e.message); }
+    //   return {
+    //     productId: p._id, name: p.name, sku: p.sku, hsn: p.hsn, metal: p.metal, karat: p.karat, purityPct: p.purityPct,
+    //     grossMg: p.grossMg, netMg: p.netMg, qty, ...priced,
+    //   };
+    // });
+
+      const lines = items.map(it => {
       const p = byId.get(it.productId);
       if (!p || !p.active) throw new BadRequestException(`Product ${it.productId} is unavailable`);
+
+      if ((it.makingType === undefined) !== (it.makingValue === undefined)) {
+        throw new BadRequestException('Making charge method and value must be supplied together');
+      }
+
       const qty = it.qty ?? 1;
+      const pricingProduct = it.makingType !== undefined
+        ? { ...p, makingType: it.makingType, makingValue: it.makingValue! }
+        : p;
+
       let priced;
       const key = p.metal === 'GOLD' ? (p.karat ? `GOLD_${p.karat}K` : undefined) : p.metal === 'SILVER' ? 'SILVER' : undefined;
       if (p.metal === 'GOLD' && !key) throw new BadRequestException(`${p.sku} has no karat set`);
-      try { priced = priceLine(p, qty, key ? rates[key]?.ratePerGramPaise : undefined, key?.replace('_', ' ')); }
-      catch (e: any) { throw new BadRequestException(e.message); }
+
+      const rateUsed = key ? rates[key]?.ratePerGramPaise : undefined;
+      try {
+        priced = priceLine(pricingProduct, qty, rateUsed, key?.replace('_', ' '));
+      } catch (e: any) {
+        throw new BadRequestException(e.message);
+      }
+
       return {
         productId: p._id, name: p.name, sku: p.sku, hsn: p.hsn, metal: p.metal, karat: p.karat, purityPct: p.purityPct,
-        grossMg: p.grossMg, netMg: p.netMg, qty, ...priced,
+        grossMg: p.grossMg, netMg: p.netMg, qty,
+        ...(p.huidRequired && { huidRequired: true }), ...(it.huids?.length && { huids: it.huids.map(h => h.trim().toUpperCase()) }),   // hallmark ids, one per piece
+        makingType: pricingProduct.makingType, makingValue: pricingProduct.makingValue,   // method + value actually used (cashier's or the product's)
+        ...(rateUsed && { ratePerGramPaise: rateUsed, rateSource: rates[key!].source }),   // the applied gold/silver rate, kept with the line
+        ...priced,
       };
     });
+
+    await this.huid.checkLines(lines as any, session);   // HUID-required items need a valid in-stock HUID per piece
+    await this.diamond.attach(lines as any, session);     // diamond pieces: one at a time, stones still set; the stone details go on the line
 
     const exRates = exchangeInputs.length ? await this.rates.currentByKind('EXCHANGE', session, asOf) : {};
     let exchanges;
@@ -127,14 +181,25 @@ export class PosService {
 
     // Dairy comes last in the calculation order: subtotal (after old metal) Ã¢â€ â€™ minus dairy Ã¢â€ â€™ final payable
     const dairyCheck = await this.dairy.checkUse(dairyInputs, customerId, session);
-    let calc;
+    // Gold entitlement: valued at the rate this bill uses for that purity, limited to the gold of that purity on the bill
+    const goldCheck = await this.gold.checkUse(extra.gold ?? [], customerId, rates, lines as any, session);
+    let calc, loyaltyCheck = { points: 0, valuePaise: 0 }, metalCheck = { fineMg: 0, ratePerFineGramPaise: 0, valuePaise: 0 };
+    const calcInput = {
+      lines: lines.map(l => ({ name: l.name, sku: l.sku, metalValue: l.metalValue + l.stoneValue, making: l.making })),
+      exchanges, dairyAdjustment: dairyCheck.total, dairyAvailable: dairyCheck.available, goldAdjustment: goldCheck.total, discountPaise,
+      gstRatePct: taxMode === 'NON_GST' ? 0 : undefined,
+    };
     try {
-      calc = calculate({
-        lines: lines.map(l => ({ name: l.name, sku: l.sku, metalValue: l.metalValue + l.stoneValue, making: l.making })),
-        exchanges, dairyAdjustment: dairyCheck.total, dairyAvailable: dairyCheck.available, discountPaise,
-        gstRatePct: taxMode === 'NON_GST' ? 0 : undefined,
-      });
-    } catch (e: any) { throw new BadRequestException(e.message); }
+      calc = calculate(calcInput);
+      if (extra.metalAccountFineMg) {                  // gold from the customer's metal account, valued at this bill's own rate for pure gold
+        metalCheck = await this.metal.checkUse(extra.metalAccountFineMg, customerId, rates, session);
+        calc = calculate({ ...calcInput, metalAccountAdjustment: metalCheck.valuePaise });
+      }
+      if (extra.loyaltyPoints) {                       // points are capped by what is payable before them, then priced as a post-tax settlement
+        loyaltyCheck = await this.loyalty.checkRedeem(extra.loyaltyPoints, customerId, calc.finalPayable, session);
+        calc = calculate({ ...calcInput, metalAccountAdjustment: metalCheck.valuePaise, loyaltyAdjustment: loyaltyCheck.valuePaise });
+      }
+    } catch (e: any) { if (e instanceof BadRequestException) throw e; throw new BadRequestException(e.message); }
     const { exchangeDetail, ...totals } = calc;
     await this.accounts.checkAdvance(customerId, advancePaise, totals.finalPayable, session);
     if (totals.finalPayable < 0)
@@ -144,15 +209,46 @@ export class PosService {
       .map(k => [`EXCHANGE_${k}`, exRates[k]]));
     return { lines, totals, rates: { ...rates, ...exSnapshot }, exchanges,
       dairy: dairyInputs.map(d => ({ schemeId: d.schemeId, amountPaise: d.amountPaise, confirmForfeitBonus: d.confirmForfeitBonus ?? false })),
-      advancePaise };
+      gold: goldCheck.items, metalAccount: metalCheck, loyalty: loyaltyCheck, loyaltyEarn: await this.loyalty.previewEarn(totals.taxable, customerId), advancePaise, rateOverrides: overrides };
+  }
+
+  /** Puts a rate typed in for this bill over the branch's rate, marking it MANUAL. Guarded against fat-finger values. */
+  private applyRateOverrides(base: Record<string, EffectiveRate>, overrides: Record<string, number>, by?: string) {
+    const out: Record<string, any> = { ...base };
+    for (const [grade, paise] of Object.entries(overrides)) {
+      if (!SALE_GRADES.includes(grade)) throw new BadRequestException(`Unknown rate grade ${grade}`);
+      const b = base[grade];
+      if (b && Math.abs(paise - b.ratePerGramPaise) / b.ratePerGramPaise > MAX_MANUAL_RATE_GAP)
+        throw new BadRequestException(`${grade.replace('_', ' ')} rate ${formatINR(paise)}/g is more than 25% away from the current rate ${formatINR(b.ratePerGramPaise)}/g. Please check the amount.`);
+      out[grade] = { rateId: b?.rateId ?? '', ratePerGramPaise: paise, source: 'MANUAL',
+        ...(b && { baseRatePerGramPaise: b.ratePerGramPaise }), ...(by && { overriddenBy: by }) };
+    }
+    return out;
+  }
+
+  /** Using a customer's metal account on a bill needs the owner or admin (metal.manage). */
+  private assertCanUseMetal(user: AuthUser, fineMg?: number) {
+    if (fineMg && !hasPermission(user.role, 'metal.manage')) throw new ForbiddenException('You are not allowed to use a customer\'s metal account on a bill');
+  }
+
+  /** Only the owner or admin (gold.redeem) can take gold entitlement against a bill. */
+  private assertCanUseGold(user: AuthUser, gold?: GoldUseDto[] | null) {
+    if (gold?.length && !hasPermission(user.role, 'gold.redeem')) throw new ForbiddenException('You are not allowed to use gold entitlement on a bill');
+  }
+
+  /** Only users with invoice.rate.edit (admin, owner) may type a rate on a bill; cashiers use the branch rate. */
+  private assertCanEditRate(user: AuthUser, overrides?: Record<string, number | undefined> | null) {
+    if (Object.keys(cleanOverrides(overrides)).length && !hasPermission(user.role, 'invoice.rate.edit'))
+      throw new ForbiddenException('You are not allowed to change the metal rate on a bill');
   }
 
   async quote(dto: QuoteDto, user: AuthUser) {
     await this.assertBranch(user, dto.branchId);
     const taxMode = dto.taxMode ?? await this.taxModeFor(dto.branchId);
     await this.assertTaxModeAllowed(dto.branchId, taxMode);
+    this.assertCanEditRate(user, dto.rateOverrides as any); this.assertCanUseGold(user, dto.gold); this.assertCanUseMetal(user, dto.metalAccountFineMg);
     const result = await this.build(dto.lines, dto.exchanges, dto.dairy, dto.advancePaise, undefined, dto.customerId,
-      taxMode, undefined, dto.discountPaise ?? 0);
+      taxMode, undefined, dto.discountPaise ?? 0, { branchId: dto.branchId, rateOverrides: dto.rateOverrides as any, overriddenBy: user.id, gold: dto.gold, loyaltyPoints: dto.loyaltyPoints, metalAccountFineMg: dto.metalAccountFineMg });
     return { ...result, taxMode };
   }
 
@@ -179,11 +275,12 @@ export class PosService {
     if (dto.customerId) await this.customers.findOne(dto.customerId);
     const taxMode = dto.taxMode ?? await this.taxModeFor(dto.branchId);
     await this.assertTaxModeAllowed(dto.branchId, taxMode);
+    this.assertCanEditRate(user, dto.rateOverrides as any); this.assertCanUseGold(user, dto.gold); this.assertCanUseMetal(user, dto.metalAccountFineMg);
     const b = await this.build(dto.lines, dto.exchanges, dto.dairy, dto.advancePaise, undefined, dto.customerId,
-      taxMode, opts.asOf, dto.discountPaise ?? 0);
+      taxMode, opts.asOf, dto.discountPaise ?? 0, { branchId: dto.branchId, rateOverrides: dto.rateOverrides as any, overriddenBy: user.id, gold: dto.gold, loyaltyPoints: dto.loyaltyPoints, metalAccountFineMg: dto.metalAccountFineMg });
     return this.model.create({
       branchId: new Types.ObjectId(dto.branchId), customerId: dto.customerId && new Types.ObjectId(dto.customerId),
-      ...b, taxMode, remarks: dto.remarks, clientUuid: dto.clientUuid, createdBy: new Types.ObjectId(user.id),
+      ...b, ...(Object.keys(b.rateOverrides).length && { rateOverrideBy: new Types.ObjectId(user.id) }), taxMode, remarks: dto.remarks, clientUuid: dto.clientUuid, createdBy: new Types.ObjectId(user.id),
     } as any);
   }
 
@@ -195,8 +292,17 @@ export class PosService {
     if (dto.customerId) { await this.customers.findOne(dto.customerId); set.customerId = new Types.ObjectId(dto.customerId); }
     if (dto.remarks !== undefined) set.remarks = dto.remarks;
     const branchTaxMode = await this.taxModeFor(String(inv.branchId));
-    if (dto.taxMode !== undefined || dto.lines || dto.exchanges !== undefined || dto.dairy !== undefined || dto.advancePaise !== undefined || dto.discountPaise !== undefined || dto.customerId) {
-      const lineInputs = dto.lines ?? inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty }));
+    if (dto.taxMode !== undefined || dto.lines || dto.exchanges !== undefined || dto.dairy !== undefined || dto.advancePaise !== undefined || dto.discountPaise !== undefined || dto.rateOverrides !== undefined || dto.gold !== undefined || dto.loyaltyPoints !== undefined || dto.metalAccountFineMg !== undefined || dto.customerId) {
+      //const lineInputs = dto.lines ?? inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty }));
+      const lineInputs = dto.lines ?? inv.lines.map(l => ({
+        productId: String(l.productId),
+        qty: l.qty, ...(l.huids?.length && { huids: l.huids }),
+        ...(l.makingType !== undefined && {
+          makingType: l.makingType,
+          makingValue: l.makingValue,
+        }),
+      }));
+
       const exInputs = dto.exchanges !== undefined ? dto.exchanges : toExInputs(inv.exchanges);
       const dairyInputs = dto.dairy !== undefined ? dto.dairy : (inv.dairy ?? []);
       const customerId = dto.customerId ?? (inv.customerId ? String(inv.customerId) : undefined);
@@ -204,8 +310,17 @@ export class PosService {
       const discountIn = dto.discountPaise !== undefined ? dto.discountPaise : (inv.totals?.discountPaise ?? 0);
       const taxMode = dto.taxMode ?? inv.taxMode ?? branchTaxMode;
       if (dto.taxMode !== undefined) await this.assertTaxModeAllowed(String(inv.branchId), taxMode);
-      Object.assign(set, await this.build(lineInputs, exInputs, dairyInputs, advanceIn, undefined, customerId,
-        taxMode, undefined, discountIn), { taxMode }); // always re-priced
+      if (dto.rateOverrides !== undefined) this.assertCanEditRate(user, dto.rateOverrides as any);
+      if (dto.gold !== undefined) this.assertCanUseGold(user, dto.gold);
+      const goldIn = dto.gold !== undefined ? dto.gold : (inv.gold ?? []).map(g => ({ entitlementId: g.entitlementId, goldMg: g.goldMg }));
+      const ovIn = dto.rateOverrides !== undefined ? dto.rateOverrides : (inv.rateOverrides ?? {});
+      const built = await this.build(lineInputs, exInputs, dairyInputs, advanceIn, undefined, customerId,
+        taxMode, undefined, discountIn, { branchId: String(inv.branchId), rateOverrides: ovIn as any,
+          overriddenBy: dto.rateOverrides !== undefined ? user.id : (inv.rateOverrideBy ? String(inv.rateOverrideBy) : undefined), gold: goldIn as any,
+          loyaltyPoints: dto.loyaltyPoints !== undefined ? dto.loyaltyPoints : (inv.loyalty?.points ?? 0),
+          metalAccountFineMg: dto.metalAccountFineMg !== undefined ? dto.metalAccountFineMg : (inv.metalAccount?.fineMg ?? 0) });
+      Object.assign(set, built, { taxMode }); // always re-priced
+      if (dto.rateOverrides !== undefined) set.rateOverrideBy = Object.keys(built.rateOverrides).length ? new Types.ObjectId(user.id) : null;
       // Exchange edit trail: what the items looked like before this change
       if (dto.exchanges !== undefined && inv.exchanges?.length)
         push = { exchangeEdits: { at: new Date(), by: user.id, before: inv.exchanges } };
@@ -250,9 +365,20 @@ export class PosService {
       if (inv.status !== 'DRAFT') throw new ConflictException('Invoice is cancelled');
       if (!inv.customerId) throw new BadRequestException('Customer is required before finalizing');
 
-      const b = await this.build(inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty })), toExInputs(inv.exchanges),
+      //const b = await this.build(inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty })), toExInputs(inv.exchanges),
+        const b = await this.build(inv.lines.map(l => ({
+        productId: String(l.productId),
+        qty: l.qty, ...(l.huids?.length && { huids: l.huids }),
+        ...(l.makingType !== undefined && {
+          makingType: l.makingType,
+          makingValue: l.makingValue,
+        }),
+      })), toExInputs(inv.exchanges),
+
         inv.dairy ?? [], inv.advancePaise ?? 0, session, String(inv.customerId), inv.taxMode ?? 'GST',
-        opts.asOf, inv.totals?.discountPaise ?? 0);
+        opts.asOf, inv.totals?.discountPaise ?? 0,
+        { branchId: String(inv.branchId), rateOverrides: inv.rateOverrides ?? {}, overriddenBy: inv.rateOverrideBy ? String(inv.rateOverrideBy) : undefined,
+          gold: (inv.gold ?? []).map(g => ({ entitlementId: g.entitlementId, goldMg: g.goldMg })) as any, loyaltyPoints: inv.loyalty?.points ?? 0, metalAccountFineMg: inv.metalAccount?.fineMg ?? 0 });
       if (b.totals.finalPayable !== inv.totals.finalPayable || canonicalJson(b.lines) !== canonicalJson(inv.lines)
         || canonicalJson(b.exchanges) !== canonicalJson(inv.exchanges ?? []))
         throw new ConflictException({ code: 'PRICE_CHANGED', message: 'Prices or exchange rates changed since this draft was saved. Review and save the draft again.', quote: b });
@@ -295,6 +421,26 @@ export class PosService {
         dairyLedgerIds.push(await this.dairy.redeem({ schemeId: d.schemeId, amountPaise: d.amountPaise,
           customerId: String(inv.customerId), invoiceId: String(inv._id), invoiceNumber: number, actorId: user.id }, session));
 
+      // Gold entitlement redemption: guarded debit of each lot + ledger entry linked to this invoice (same transaction; no over-redemption)
+      const goldLedgerIds: Types.ObjectId[] = [];
+      for (const g of b.gold)
+        goldLedgerIds.push(await this.gold.redeem({ entitlementId: g.entitlementId, goldMg: g.goldMg, customerId: String(inv.customerId), branchId: String(inv.branchId),
+          invoiceId: String(inv._id), invoiceNumber: number, invoiceRatePaise: g.invoiceRatePaise, valuePaise: g.valuePaise, actorId: user.id }, session));
+
+      // HUID: each hallmarked piece sold goes IN_STOCK → SOLD, once
+      await this.huid.markSold(b.lines as any, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);
+      await this.diamond.markSold(b.lines as any, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);   // stones SET → SOLD, once
+
+      // Metal account: gold taken from the customer's account, guarded, with a statement line linked to this bill
+      if (b.metalAccount.fineMg > 0)
+        await this.metal.redeem({ customerId: String(inv.customerId), fineMg: b.metalAccount.fineMg, ratePerFineGramPaise: b.metalAccount.ratePerFineGramPaise, valuePaise: b.metalAccount.valuePaise, invoiceId: String(inv._id), invoiceNumber: number, branchId: String(inv.branchId), actorId: user.id }, session);
+
+      // Loyalty: points used on this bill come off the balance, points this bill earns go on (same transaction; guarded)
+      if (b.loyalty.points > 0)
+        await this.loyalty.redeem({ customerId: String(inv.customerId), points: b.loyalty.points, valuePaise: b.loyalty.valuePaise, invoiceId: String(inv._id), invoiceNumber: number, branchId: String(inv.branchId), actorId: user.id }, session);
+      const loyaltyEarned = inv.customerId
+        ? await this.loyalty.earn({ customerId: String(inv.customerId), taxablePaise: b.totals.taxable, invoiceId: String(inv._id), invoiceNumber: number, branchId: String(inv.branchId), actorId: user.id }, session) : 0;
+
       // Customer accounts (separate from dairy): advance used, due created Ã¢â‚¬â€ same transaction
       if (b.advancePaise)
         await this.accounts.useAdvance(String(inv.customerId), b.advancePaise, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);
@@ -306,13 +452,13 @@ export class PosService {
       const hashInput = {
         number, type: 'SALE', taxMode: inv.taxMode ?? 'GST',
         branchId: inv.branchId, customerId: inv.customerId, lines: b.lines,
-        exchanges: b.exchanges, dairy: b.dairy, advancePaise: b.advancePaise,
+        exchanges: b.exchanges, dairy: b.dairy, gold: b.gold, loyalty: b.loyalty.points ? b.loyalty : undefined, metalAccount: b.metalAccount.fineMg ? { metal: 'GOLD', ...b.metalAccount } : undefined, advancePaise: b.advancePaise,
         duePaise, totals: b.totals, payments: dto.payments, rates: b.rates,
         finalizedAt,
       };
       const hash = computeHash(hashInput);
       const done = await this.model.findOneAndUpdate({ _id: inv._id, status: 'DRAFT' }, {
-        $set: { status: 'FINAL', locked: true, number, lines: b.lines, exchanges: b.exchanges, exchangeIds, dairy: b.dairy, dairyLedgerIds, advancePaise: b.advancePaise, duePaise,
+        $set: { status: 'FINAL', locked: true, number, lines: b.lines, exchanges: b.exchanges, exchangeIds, dairy: b.dairy, dairyLedgerIds, gold: b.gold, goldLedgerIds, loyalty: b.loyalty.points ? b.loyalty : undefined, metalAccount: b.metalAccount.fineMg ? { metal: 'GOLD', ...b.metalAccount } : undefined, loyaltyEarned, advancePaise: b.advancePaise, duePaise,
           totals: b.totals, rates: b.rates, payments: dto.payments, finalizedAt, finalizedBy: new Types.ObjectId(user.id),
           contentHash: hash, ...(dto.remarks !== undefined && { remarks: dto.remarks }),
           ...(opts.offline && { offline: true, provisionalNo: opts.offline.provisionalNo, deviceId: opts.offline.deviceId, negativeStock }) },
@@ -331,6 +477,12 @@ export class PosService {
         throw new BadRequestException('Invoices that include an old-metal exchange cannot be credited automatically yet. Handle the metal return manually.');
       if (orig.dairy?.length)
         throw new BadRequestException('Invoices that used a dairy adjustment cannot be credited automatically yet. Re-credit the dairy scheme with an admin adjustment.');
+      if (orig.gold?.length)
+        throw new BadRequestException('Invoices that used gold entitlement cannot be credited automatically yet. Give the gold back with an admin adjustment on the entitlement.');
+      if (orig.metalAccount?.fineMg)
+        throw new BadRequestException('Invoices that used metal from a customer\'s account cannot be credited automatically yet. Give the metal back with an admin adjustment on the metal account.');
+      if (orig.loyalty?.points)
+        throw new BadRequestException('Invoices that used loyalty points cannot be credited automatically yet. Give the points back with an admin adjustment.');
       if (orig.advancePaise || orig.duePaise)
         throw new BadRequestException('Invoices that used a customer advance or left a due cannot be credited automatically yet. Settle the advance/due manually first.');
       if (await this.model.exists({ creditNoteOf: orig._id }).session(session)) throw new ConflictException('Invoice already credited');
@@ -354,6 +506,9 @@ export class PosService {
         reason: dto.reason, finalizedAt, finalizedBy: new Types.ObjectId(user.id), contentHash: hash,
         createdBy: new Types.ObjectId(user.id),
       } as any], { session });
+      await this.huid.release(String(orig._id), number, user.id, session);
+      await this.diamond.release(String(orig._id), number, user.id, session);
+      if (orig.customerId) await this.loyalty.reverseEarn({ customerId: String(orig.customerId), invoiceId: String(orig._id), creditNoteNumber: number, branchId: String(orig.branchId), actorId: user.id }, session);
       return cn;
     });
   }
@@ -405,6 +560,11 @@ export class PosService {
       sku: l.sku,
       metalValue: l.metalValue + l.stoneValue,
       making: l.making,
+      ratePerGramPaise: l.ratePerGramPaise,
+      makingType: l.makingType,
+      makingValue: l.makingValue,
+      huids: l.huids,
+      diamond: l.diamond && { summary: l.diamond.summary, count: l.diamond.count, caratHundredths: l.diamond.caratHundredths, stones: l.diamond.stones },
       hsn: l.hsn,
       qty: l.qty,
       karat: l.karat,
@@ -428,6 +588,9 @@ export class PosService {
       { customer: customer?.name ?? '', remarks: inv.remarks },
       {
         exchangeDisplay: branch.exchangeDisplay,
+        goldRedemptions: (inv.gold ?? []).map(g => ({ karat: g.karat, goldMg: g.goldMg, invoiceRatePaise: g.invoiceRatePaise, valuePaise: g.valuePaise })),
+        loyalty: { redeemedPoints: inv.loyalty?.points, earnedPoints: inv.loyaltyEarned },
+        metalAccount: inv.metalAccount && { fineMg: inv.metalAccount.fineMg },
         goldFineMg: fine('GOLD'),
         silverFineMg: fine('SILVER'),
         settlement: inv.status === 'FINAL'
@@ -478,7 +641,8 @@ export class PosService {
     if (inv.status === 'FINAL' && inv.contentHash && computeHash(inv.toObject()) !== inv.contentHash)
       throw new ConflictException('Invoice integrity check failed Ã¢â‚¬â€ the stored invoice was altered. Contact the administrator.');
     const view = await this.customerView(id, user);
-    const buffer = await this.pdf.render(this.pdf.invoiceDoc(view, inv.status === 'DRAFT', size ?? view.branch.invoicePaper));
+    const template = await this.templates.forBranch(String(inv.branchId));          // the owner's invoice template for this branch
+    const buffer = await this.pdf.render(this.pdf.invoiceDoc(view, inv.status === 'DRAFT', size ?? view.branch.invoicePaper, template));
     return { buffer, filename: `${inv.number ?? `DRAFT-${id}`}.pdf` };
   }
 

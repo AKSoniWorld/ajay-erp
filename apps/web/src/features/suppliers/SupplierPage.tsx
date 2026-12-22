@@ -11,20 +11,22 @@ import { Modal } from '@/components/ui/Modal';
 import { Money } from '@/components/ui/Money';
 import { num } from '@/features/pos/types';
 import { KIND, Owed, mgOf } from './bits';
+import { NewPurchase, PurchaseDialog } from './PurchaseDialogs';
 import { SupplierForm } from './SuppliersPage';
 
 type Acct = 'CASH' | 'GOLD' | 'SILVER';
-type Dlg = null | 'pay' | 'metal' | 'convert' | 'adjust' | 'edit';
+type Dlg = null | 'pay' | 'metal' | 'convert' | 'adjust' | 'edit' | 'purchase';
 const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${grams(Math.abs(n))}`;
 const Tile = ({ label, children, sub }: { label: string; children: React.ReactNode; sub?: React.ReactNode }) => (
   <div className="rounded-lg border border-line bg-paper p-4"><div className="text-sm text-muted">{label}</div><div className="mt-1 text-lg font-semibold">{children}</div>{sub && <div className="mt-1 text-xs text-muted">{sub}</div>}</div>);
 
 export function SupplierPage() {
   const { id } = useParams(), role = useAuth(s => s.user!.role), qc = useQueryClient();
-  const [acct, setAcct] = useState<Acct>('CASH'), [page, setPage] = useState(1), [dlg, setDlg] = useState<Dlg>(null);
+  const [acct, setAcct] = useState<Acct>('CASH'), [page, setPage] = useState(1), [dlg, setDlg] = useState<Dlg>(null), [openId, setOpenId] = useState(''), active = useActiveBranch();
   const prof = useQuery({ queryKey: ['supplier', id], queryFn: () => api<any>(`/suppliers/${id}`) });
   const led = useQuery({ queryKey: ['supplier-ledger', id, acct, page], queryFn: () => api<any>(`/suppliers/${id}/ledger`, { query: { account: acct, page, limit: 15 } }), placeholderData: keepPreviousData });
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['supplier', id] }); qc.invalidateQueries({ queryKey: ['supplier-ledger', id] }); qc.invalidateQueries({ queryKey: ['suppliers'] }); setDlg(null); };
+  const pur = useQuery({ queryKey: ['purchases', 'supplier', id], queryFn: () => api<any>('/purchases', { query: { supplierId: id, limit: 10 } }) });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['purchases'] }); qc.invalidateQueries({ queryKey: ['stock'] }); qc.invalidateQueries({ queryKey: ['bulk-stock'] }); qc.invalidateQueries({ queryKey: ['supplier', id] }); qc.invalidateQueries({ queryKey: ['supplier-ledger', id] }); qc.invalidateQueries({ queryKey: ['suppliers'] }); setDlg(null); };
   const s = prof.data, items: any[] = led.data?.items ?? [], pages = Math.max(1, Math.ceil((led.data?.total ?? 0) / 15));
   if (prof.isError) return <div className="p-6 text-danger">{(prof.error as Error).message}</div>;
   if (!s) return <div className="p-6 text-sm text-muted">Opening…</div>;
@@ -36,7 +38,7 @@ export function SupplierPage() {
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="font-display text-2xl">{s.name}</h1><p className="text-sm text-muted">{[s.mobile, s.gstin, s.address].filter(Boolean).join(' · ')}</p>{s.remarks && <p className="text-sm text-muted">{s.remarks}</p>}</div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" onClick={() => setDlg('pay')}>Pay cash</Button><Button onClick={() => setDlg('metal')}>Give metal</Button><Button onClick={() => setDlg('convert')}>Rate cut</Button>
+          <Button variant="primary" onClick={() => setDlg('purchase')}>Purchase</Button><Button onClick={() => setDlg('pay')}>Pay cash</Button><Button onClick={() => setDlg('metal')}>Give metal</Button><Button onClick={() => setDlg('convert')}>Rate cut</Button>
           {role === 'ADMIN' && <Button onClick={() => setDlg('adjust')}>Correct cash</Button>}<Button variant="ghost" onClick={() => setDlg('edit')}>Edit</Button>
         </div>
       </div>
@@ -70,6 +72,20 @@ export function SupplierPage() {
       </div>
       <div className="mt-3 flex items-center justify-end gap-2 text-sm text-muted"><Button disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Previous</Button>Page {page} of {pages}<Button disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next</Button></div>
 
+      <h2 className="mt-10 font-medium">Purchases from {s.name}</h2>
+      <div className="mt-2 overflow-x-auto rounded-lg border border-line bg-paper">
+        <table className="w-full text-sm">
+          <thead><tr className="border-b border-line text-left text-muted"><th className="p-3 font-medium">Purchase</th><th className="p-3 font-medium">Bill</th><th className="p-3 font-medium">Date</th><th className="p-3 text-right font-medium">Cash total</th><th className="p-3 font-medium">Status</th></tr></thead>
+          <tbody>{(pur.data?.items ?? []).map((p: any) => (
+            <tr key={p._id} className="cursor-pointer border-b border-line last:border-0 hover:bg-gold-wash" onClick={() => setOpenId(p._id)}>
+              <td className="p-3 font-medium">{p.number}</td><td className="p-3 text-muted">{p.billNo ?? ''}</td><td className="p-3 text-muted">{dateTimeIST(p.billDate)}</td>
+              <td className="p-3 text-right"><Money paise={p.totalPaise} /></td><td className="p-3 text-xs">{p.status === 'CANCELLED' ? <span className="text-danger">Cancelled</span> : 'Active'}</td></tr>))}
+            {pur.data && pur.data.items.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">No purchases yet. Use the Purchase button to record one.</td></tr>}</tbody>
+        </table>
+      </div>
+
+      {dlg === 'purchase' && <NewPurchase supplier={{ _id: s._id, name: s.name }} defaultBranch={active?._id} onClose={() => setDlg(null)} onDone={p => { refresh(); setOpenId(p._id); }} />}
+      {openId && <PurchaseDialog id={openId} onClose={() => setOpenId('')} onChanged={refresh} />}
       {dlg === 'pay' && <PayDialog id={id!} rates={rates} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'metal' && <MetalDialog id={id!} onClose={() => setDlg(null)} onDone={refresh} />}
       {dlg === 'convert' && <ConvertDialog id={id!} rates={rates} onClose={() => setDlg(null)} onDone={refresh} />}

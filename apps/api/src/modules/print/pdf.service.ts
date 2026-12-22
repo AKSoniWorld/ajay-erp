@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { existsSync } from 'fs';
 import { join } from 'path';
+import type { InvoiceTemplateConfig } from '@ajay/shared';
 import { env } from '../../config';
 import { buildInvoiceDoc, buildReceiptDoc, Paper, ReceiptData } from './docs';
 
@@ -30,7 +31,7 @@ export class PdfService {
   }
 
   private get opts() { return { symbol: this.symbol, font: this.font }; }
-  invoiceDoc(view: any, draft = false, paper?: Paper) { return buildInvoiceDoc(view, { ...this.opts, draft, paper }); }
+  invoiceDoc(view: any, draft = false, paper?: Paper, template?: Partial<InvoiceTemplateConfig>) { return buildInvoiceDoc(view, { ...this.opts, draft, paper, template }); }
   receiptDoc(r: ReceiptData, paper?: Paper) { return buildReceiptDoc(r, { ...this.opts, paper }); }
 
   render(def: any): Promise<Buffer> {

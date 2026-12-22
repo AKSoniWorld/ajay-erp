@@ -23,7 +23,8 @@ async function stockQty(branchId: string) {
   for (const s of await getAll('stock')) if (String(s.branchId) === branchId) m.set(String(s.productId), s.qty);
   return m;
 }
-const asItem = (p: any, qty: number): SearchItem => ({ _id: p._id, name: p.name, sku: p.sku, metal: p.metal, karat: p.karat, purityPct: p.purityPct, grossMg: p.grossMg, netMg: p.netMg, qty });
+const asItem = (p: any, qty: number): SearchItem => ({ _id: p._id, name: p.name, sku: p.sku, metal: p.metal, karat: p.karat, purityPct: p.purityPct, grossMg: p.grossMg, netMg: p.netMg, qty,
+  makingType: p.makingType, makingValue: p.makingValue });
 
 export async function localSearch(branchId: string, q: string): Promise<SearchItem[]> {
   const needle = q.trim().toLowerCase(), stock = await stockQty(branchId);

@@ -1,0 +1,115 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
+import { AuthUser } from '@ajay/shared';
+import { Product } from '../catalog/product.schema';
+import { BranchStock } from '../inventory/stock.schema';
+import { HuidListQueryDto, RegisterHuidDto } from './dto/huid.dto';
+import { Huid } from './huid.schema';
+
+const oid = (s: any) => new Types.ObjectId(String(s));
+export const normHuid = (h: string) => h.trim().toUpperCase();
+interface BillLine { sku: string; productId: any; qty: number; huidRequired?: boolean; huids?: string[] }
+
+/**
+ * HUID (hallmark unique id) register.
+ *  - Staff register the HUIDs of pieces they hold (never more than the stock they hold for that product).
+ *  - A product marked "HUID required" cannot be billed without one HUID per piece; the bill stores them and prints them.
+ *  - Finalizing the bill marks each HUID SOLD with a guarded update (one HUID can be sold once); a credit note puts it back in stock.
+ */
+@Injectable()
+export class HuidService {
+  constructor(
+    @InjectModel(Huid.name) private model: Model<Huid>,
+    @InjectModel(Product.name) private products: Model<Product>,
+    @InjectModel(BranchStock.name) private stock: Model<BranchStock>,
+    @InjectConnection() private conn: Connection,
+  ) {}
+
+  private assertBranch(user: AuthUser, branchId: any) {
+    if (user.role !== 'ADMIN' && !user.branchIds.includes(String(branchId))) throw new ForbiddenException('Branch access denied');
+  }
+
+  async register(dto: RegisterHuidDto, user: AuthUser) {
+    this.assertBranch(user, dto.branchId);
+    const list = dto.huids.map(normHuid);
+    if (new Set(list).size !== list.length) throw new BadRequestException('The same HUID is listed twice');
+    return this.conn.transaction(async session => {
+      const p = await this.products.findById(dto.productId).session(session).lean();
+      if (!p) throw new NotFoundException('Product not found');
+      if (p.metal === 'DIAMOND') throw new BadRequestException('HUID applies to gold and silver items');
+      const have = await this.model.find({ huid: { $in: list } }).session(session).select('huid').lean();
+      if (have.length) throw new ConflictException(`Already registered: ${have.map(h => h.huid).join(', ')}`);
+      // never more HUIDs than pieces held: otherwise a HUID could be sold for a piece that does not exist
+      const held = (await this.stock.aggregate([{ $match: { productId: p._id, qty: { $gt: 0 } } }, { $group: { _id: null, qty: { $sum: '$qty' } } }]).session(session))[0]?.qty ?? 0;
+      const inStock = await this.model.countDocuments({ productId: p._id, status: 'IN_STOCK' }).session(session);
+      if (inStock + list.length > held) throw new BadRequestException(`${p.sku}: ${held} piece(s) in stock, ${inStock} already have a HUID — cannot add ${list.length} more`);
+      const now = new Date();
+      const docs = await this.model.create(list.map(h => ({ huid: h, productId: p._id, branchId: oid(dto.branchId), status: 'IN_STOCK', createdBy: oid(user.id), events: [{ type: 'REGISTERED', at: now, by: user.id }] })), { session, ordered: true });
+      return docs;
+    });
+  }
+
+  async list(q: HuidListQueryDto, user: AuthUser) {
+    const f: Record<string, any> = {};
+    if (q.productId) f.productId = oid(q.productId);
+    if (q.branchId) { this.assertBranch(user, q.branchId); f.branchId = oid(q.branchId); }
+    else if (user.role !== 'ADMIN') f.branchId = { $in: user.branchIds.map(oid) };
+    if (q.status) f.status = q.status;
+    if (q.q) f.huid = new RegExp(q.q.replace(/[^A-Za-z0-9]/g, ''), 'i');
+    const [items, total] = await Promise.all([this.model.find(f).sort({ createdAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit).lean(), this.model.countDocuments(f)]);
+    return { items, total, page: q.page, limit: q.limit };
+  }
+
+  /** Where is this piece? Product, status, and the invoice it was sold on. */
+  async lookup(huid: string, user: AuthUser) {
+    const h = await this.model.findOne({ huid: normHuid(huid) }).lean();
+    if (!h) throw new NotFoundException('HUID not found');
+    if (user.role !== 'ADMIN' && !user.branchIds.includes(String(h.branchId))) throw new NotFoundException('HUID not found');
+    const p = await this.products.findById(h.productId).select('name sku metal karat netMg').lean();
+    return { ...h, product: p };
+  }
+
+  async voidHuid(id: string, reason: string, user: AuthUser) {
+    const h = await this.model.findOneAndUpdate({ _id: oid(id), status: 'IN_STOCK' }, { $set: { status: 'VOID', note: reason }, $push: { events: { type: 'VOID', at: new Date(), by: user.id, note: reason } } }, { new: true });
+    if (!h) throw new BadRequestException('Only a HUID that is in stock can be voided');
+    return h;
+  }
+
+  // ---------- used by billing ----------
+  /** Draft-time check (no writes): HUID-required items need one valid in-stock HUID per piece; any HUID given must be right. */
+  async checkLines(lines: BillLine[], session?: ClientSession) {
+    const all = lines.flatMap(l => (l.huids ?? []).map(normHuid));
+    if (new Set(all).size !== all.length) throw new BadRequestException('The same HUID is on the bill twice');
+    for (const l of lines) {
+      const given = (l.huids ?? []).map(normHuid);
+      if (l.huidRequired && given.length !== l.qty) throw new BadRequestException(`${l.sku}: enter ${l.qty} HUID${l.qty > 1 ? 's' : ''} (one per piece) — ${given.length} given`);
+      if (given.length > l.qty) throw new BadRequestException(`${l.sku}: more HUIDs than pieces`);
+      if (!given.length) continue;
+      const found = await this.model.find({ huid: { $in: given } }).session(session ?? null).lean();
+      for (const h of given) {
+        const x = found.find(f => f.huid === h);
+        if (!x) throw new BadRequestException(`HUID ${h} is not registered`);
+        if (String(x.productId) !== String(l.productId)) throw new BadRequestException(`HUID ${h} belongs to a different item than ${l.sku}`);
+        if (x.status !== 'IN_STOCK') throw new BadRequestException(`HUID ${h} is ${x.status === 'SOLD' ? `already sold${x.invoiceNumber ? ` (${x.invoiceNumber})` : ''}` : 'not available'}`);
+      }
+    }
+  }
+
+  /** Inside the finalize transaction: every HUID goes IN_STOCK → SOLD exactly once. */
+  async markSold(lines: BillLine[], ctx: { invoiceId: string; invoiceNumber: string; userId: string }, session: ClientSession) {
+    const now = new Date();
+    for (const h of lines.flatMap(l => (l.huids ?? []).map(normHuid))) {
+      const upd = await this.model.findOneAndUpdate({ huid: h, status: 'IN_STOCK' }, { $set: { status: 'SOLD', invoiceId: oid(ctx.invoiceId), invoiceNumber: ctx.invoiceNumber, soldAt: now },
+        $push: { events: { type: 'SOLD', at: now, ref: ctx.invoiceNumber, by: ctx.userId } } }, { new: true, session });
+      if (!upd) throw new ConflictException(`HUID ${h} was already sold or is no longer available`);
+    }
+  }
+
+  /** A credit note brings the pieces back: their HUIDs return to stock. */
+  async release(invoiceId: string, creditNoteNumber: string, userId: string, session: ClientSession) {
+    const now = new Date();
+    for (const h of await this.model.find({ invoiceId: oid(invoiceId), status: 'SOLD' }).session(session))
+      await this.model.updateOne({ _id: h._id }, { $set: { status: 'IN_STOCK' }, $unset: { invoiceId: 1, invoiceNumber: 1, soldAt: 1 }, $push: { events: { type: 'RETURNED', at: now, ref: creditNoteNumber, by: userId } } }, { session });
+  }
+}

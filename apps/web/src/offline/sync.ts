@@ -1,3 +1,4 @@
+import { LEGACY_TAXMODE_ERROR, stripTaxMode } from '@ajay/shared';
 import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { DATA_STORES, OutboxOp, deviceId, deleteOp, kvGet, kvSet, nextProvisionalNo, outbox, putMany, putOp } from './db';
@@ -18,20 +19,33 @@ async function pullCollection(c: (typeof DATA_STORES)[number], branchId?: string
 }
 export async function pullAll(branchId: string | null) {
   await kvSet('branches', await api('/branches'));
-  await kvSet('rates', (await api('/sync/pull/rates')).items[0]);
+  await kvSet('rates', (await api('/sync/pull/rates', { query: { branchId } })).items[0]);   // this branch's rates (own override, else head office)
   for (const c of ['categories', 'products', 'customers', 'dairy'] as const) await pullCollection(c);
   if (branchId) await pullCollection('stock', branchId);
 }
 
 // ---------------- push: send queued bills, oldest first ----------------
+/**
+ * Bills saved by an older version of the till named a tax mode, and the server refused them ("taxMode should not exist"). The bill itself
+ * is fine: drop that field and send it again (same id, so it is never applied twice). Nothing the cashier entered is lost.
+ */
+export async function repairLegacyTaxMode() {
+  for (const o of await outbox()) {
+    if (o.type !== 'SALE' || !('taxMode' in o.payload)) continue;
+    if (o.status === 'PENDING') await putOp({ ...o, payload: stripTaxMode(o.payload) });
+    else if (o.status === 'FAILED' && LEGACY_TAXMODE_ERROR.test(o.error ?? '')) await putOp({ ...o, payload: stripTaxMode(o.payload), status: 'PENDING', error: undefined, result: undefined });
+  }
+}
+
 export async function pushOutbox(): Promise<'done' | 'offline' | 'stopped'> {
+  await repairLegacyTaxMode();
   const todo = (await outbox()).filter(o => o.status === 'PENDING');
   const device = await deviceId();
   for (let i = 0; i < todo.length; i += 20) {
     const batch = todo.slice(i, i + 20);
     for (const o of batch) await putOp({ ...o, status: 'SENDING' });
     try {
-      const res = await api<{ results: any[] }>('/sync/push', { body: { deviceId: device, ops: batch.map(o => ({ clientUuid: o.clientUuid, type: o.type, payload: o.payload })) } });
+      const res = await api<{ results: any[] }>('/sync/push', { body: { deviceId: device, ops: batch.map(o => ({ clientUuid: o.clientUuid, type: o.type, payload: o.type === 'SALE' ? stripTaxMode(o.payload) : o.payload })) } });
       for (const r of res.results) {
         const o = batch.find(x => x.clientUuid === r.clientUuid); if (!o) continue;
         const { clientUuid, status, error, ...result } = r;

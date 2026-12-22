@@ -1,4 +1,4 @@
-﻿import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -90,6 +90,7 @@ export class SyncService {
 
   private async applySale(user: AuthUser, deviceId: string, op: SyncOpDto): Promise<Outcome> {
     const dto = await this.check(OfflineSaleDto, op.payload);
+    if (Object.prototype.hasOwnProperty.call(op.payload, 'taxMode')) throw new BadRequestException('taxMode should not exist');
     if (!hasPermission(user.role, 'invoice.create') || !hasPermission(user.role, 'invoice.finalize')) throw new ForbiddenException('Not allowed to sell');
     if (user.role !== 'ADMIN' && !user.branchIds.includes(dto.branchId)) throw new ForbiddenException('Branch access denied');
     const asOf = new Date(dto.offlineAt), now = Date.now();
@@ -149,7 +150,7 @@ export class SyncService {
     if (q.branchId && user.role !== 'ADMIN' && !user.branchIds.includes(q.branchId)) throw new ForbiddenException('Branch access denied');
     const serverTime = new Date();                                  // taken BEFORE reading, so nothing slips between pulls
     const since = q.since ? new Date(q.since) : new Date(0), limit = Math.min(q.limit ?? 500, 2000), page = limit + 1;
-    if (collection === 'rates') return { collection, items: [await this.rates.current()], hasMore: false, nextSince: serverTime, serverTime };
+    if (collection === 'rates') return { collection, items: [await this.rates.current(q.branchId)], hasMore: false, nextSince: serverTime, serverTime };   // the branch's own rates (override or head office)
     let items: any[];
     const f = { updatedAt: { $gte: since } };
     switch (collection) {

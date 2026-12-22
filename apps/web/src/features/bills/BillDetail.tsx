@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Field';
 import { Money } from '@/components/ui/Money';
 import { PrintButton } from '@/components/ui/PrintPdf';
+import { WhatsAppDialog } from '@/features/messages/WhatsAppDialog';
+import { billMessage } from '@ajay/shared';
 import { PaymentPanel, paise } from '@/features/pos/PaymentPanel';
 import { PayRow } from '@/features/pos/types';
 import { statusColor, statusText } from './BillsPage';
@@ -18,7 +20,7 @@ export function BillDetail() {
   const { id } = useParams(), role = useAuth(s => s.user!.role), qc = useQueryClient(), { data: branches } = useBranches();
   const inv = useQuery({ queryKey: ['invoice', id], queryFn: () => api(`/pos/invoices/${id}`) });
   const view = useQuery({ queryKey: ['invoice-view', id], queryFn: () => api(`/pos/invoices/${id}/customer-view`) });
-  const [dialog, setDialog] = useState<'credit' | 'finalize' | 'cancel' | null>(null), [note, setNote] = useState('');
+  const [dialog, setDialog] = useState<'credit' | 'finalize' | 'cancel' | 'wa' | null>(null), [note, setNote] = useState('');
   const refresh = () => { qc.invalidateQueries({ queryKey: ['invoice', id] }); qc.invalidateQueries({ queryKey: ['invoice-view', id] }); qc.invalidateQueries({ queryKey: ['invoices'] }); setDialog(null); };
   const verify = useMutation({ mutationFn: () => api<{ ok: boolean }>(`/pos/invoices/${id}/verify`) });
 
@@ -30,6 +32,7 @@ export function BillDetail() {
   const isFinalSale = b.status === 'FINAL' && b.type === 'SALE';
   return (
     <div className="mx-auto max-w-4xl p-6">
+      {dialog === 'wa' && <WhatsAppDialog customer={v.customer} initialText={billMessage({ name: v.customer?.name, billNo: b.number, payablePaise: t.finalPayable ?? 0 })} hint="Download the bill PDF (Print button) and attach it in WhatsApp." onClose={() => setDialog(null)} />}
       <Link to="/invoices" className="text-sm text-muted hover:underline">← Bills</Link>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -39,6 +42,7 @@ export function BillDetail() {
         </div>
         <div className="flex flex-wrap gap-2">
           <PrintButton kind="invoice" variant="ghost" path={`/pos/invoices/${id}/pdf`} />
+          {isFinalSale && v?.customer?.mobile && <Button variant="ghost" onClick={() => setDialog('wa')}>WhatsApp</Button>}
           {canVoid && b.status === 'FINAL' && <Button onClick={() => verify.mutate()} busy={verify.isPending}>Check integrity</Button>}
           {isFinalSale && canVoid && <Button variant="danger" onClick={() => setDialog('credit')}>Credit note</Button>}
           {b.status === 'DRAFT' && <Button variant="primary" onClick={() => setDialog('finalize')}>Finish this bill</Button>}
@@ -56,9 +60,11 @@ export function BillDetail() {
 
       <div className="mt-6 overflow-x-auto rounded-lg border border-line bg-paper">
         <table className="w-full text-sm">
-          <thead><tr className="border-b border-line text-left text-muted"><th className="p-3 font-medium">Item</th><th className="p-3 text-right font-medium">Qty</th><th className="p-3 text-right font-medium">Amount</th></tr></thead>
+          <thead><tr className="border-b border-line text-left text-muted"><th className="p-3 font-medium">Item</th><th className="p-3 text-right font-medium">Rate /g</th><th className="p-3 text-right font-medium">Making</th><th className="p-3 text-right font-medium">Qty</th><th className="p-3 text-right font-medium">Amount</th></tr></thead>
           <tbody>{(b.lines ?? []).map((l: any) => (
-            <tr key={String(l.productId)} className="border-b border-line last:border-0"><td className="p-3"><div className="font-medium">{l.name}</div><div className="text-xs text-muted">{l.sku}{l.karat ? ` · ${l.karat}K` : ''} · net {grams(l.netMg)}</div></td>
+            <tr key={String(l.productId)} className="border-b border-line last:border-0"><td className="p-3"><div className="font-medium">{l.name}</div><div className="text-xs text-muted">{l.sku}{l.karat ? ` · ${l.karat}K` : ''} · net {grams(l.netMg)}</div>{l.diamond?.summary && <div className="text-xs text-muted">Stones: {l.diamond.summary}</div>}{l.huids?.length > 0 && <div className="text-xs font-medium">HUID: {l.huids.join(', ')}</div>}</td>
+              <td className="p-3 text-right">{l.ratePerGramPaise ? <><Money paise={l.ratePerGramPaise} />{rateNote(b, l) && <div className="text-xs text-gold-deep">{rateNote(b, l)}</div>}</> : <span className="text-muted">—</span>}</td>
+              <td className="p-3 text-right"><Money paise={l.making} /><div className="text-xs text-muted">{makingHow(l)}</div></td>
               <td className="p-3 text-right num">{l.qty}</td><td className="p-3 text-right"><Money paise={l.metalValue + l.stoneValue + l.making} /></td></tr>))}</tbody>
         </table>
       </div>
@@ -67,7 +73,10 @@ export function BillDetail() {
         <Row k="Jewellery" v={t.jewellery} /><Row k="Making charges" v={t.making} />
         {b.taxMode !== 'NON_GST' && <Row k="GST" v={t.gst} />}
         {t.goldExchange ? <Row k="Old gold" v={-t.goldExchange} /> : null}{t.silverExchange ? <Row k="Old silver" v={-t.silverExchange} /> : null}
-        {t.dairy ? <Row k="Dairy savings" v={-t.dairy} /> : null}{t.roundOff ? <Row k="Round off" v={t.roundOff} /> : null}
+        {t.dairy ? <Row k="Dairy savings" v={-t.dairy} /> : null}
+        {b.loyalty?.points ? <Row k={`Loyalty points (${b.loyalty.points})`} v={-b.loyalty.valuePaise} /> : null}
+        {(b.gold ?? []).map((g: any) => <Row key={g.entitlementId} k={`Gold ${grams(g.goldMg)} ${g.karat}K @ ${formatINR(g.invoiceRatePaise)}/g (locked ${formatINR(g.lockedRatePaise)})`} v={-g.valuePaise} />)}
+        {t.roundOff ? <Row k="Round off" v={t.roundOff} /> : null}
         <div className="flex justify-between border-t border-line pt-1 font-semibold"><dt>Net payable</dt><dd><Money paise={t.finalPayable} strong /></dd></div>
       </dl>
 
@@ -91,6 +100,13 @@ export function BillDetail() {
     </div>
   );
 }
+
+/** Which rate was applied to a line is frozen on the bill: 'edited by hand' when a user typed it, 'branch rate' for a branch override. */
+const rateNote = (b: any, l: any) => {
+  const r = b.rates?.[l.metal === 'GOLD' ? `GOLD_${l.karat}K` : 'SILVER'];
+  return r?.source === 'MANUAL' ? 'edited on this bill' : r?.source === 'BRANCH' ? 'branch rate' : '';
+};
+const makingHow = (l: any) => l.makingType === 'PER_GRAM' ? `${formatINR(l.makingValue)}/g` : l.makingType === 'PERCENT' ? `${(l.makingValue / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%` : l.makingType === 'FLAT' ? 'fixed' : '';
 
 const Row = ({ k, v }: { k: string; v: number }) => <div className="flex justify-between"><dt className="text-muted">{k}</dt><dd><Money paise={v} /></dd></div>;
 
@@ -131,7 +147,7 @@ function FinalizeDialog({ bill, role, onClose, onDone }: { bill: any; role: stri
   const [rows, setRows] = useState<PayRow[]>([{ mode: 'UPI', text: (toCollect / 100).toFixed(2) }]), [due, setDue] = useState(false);
   const paid = rows.reduce((s, r) => s + paise(r), 0), left = toCollect - paid;
   const m = useMutation({ mutationFn: () => api(`/pos/invoices/${bill._id}/finalize`, { body: { payments: rows.map(r => ({ mode: r.mode, amountPaise: paise(r) })).filter(r => r.amountPaise > 0), ...(due && { allowDue: true }) } }), onSuccess: onDone });
-  const reprice = useMutation({ mutationFn: () => api(`/pos/invoices/${bill._id}`, { method: 'PATCH', body: { lines: bill.lines.map((l: any) => ({ productId: String(l.productId), qty: l.qty })) } }), onSuccess: onDone });
+  const reprice = useMutation({ mutationFn: () => api(`/pos/invoices/${bill._id}`, { method: 'PATCH', body: { lines: bill.lines.map((l: any) => ({ productId: String(l.productId), qty: l.qty, ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }) })) } }), onSuccess: onDone });
   const changed = (m.error as any)?.code === 'PRICE_CHANGED';
   return (
     <Modal title="Finish this bill" onClose={onClose}>

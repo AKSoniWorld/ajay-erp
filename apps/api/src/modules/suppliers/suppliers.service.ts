@@ -113,7 +113,7 @@ export class SuppliersService {
     }
     const lines = (['cash', 'gold', 'silver'] as const).filter(k => ch[k])
       .map(k => ({ supplierId: doc._id, account: ACCOUNT[k], delta: ch[k]!, balanceAfter: doc[FIELD[k]], ...entry }));
-    await this.ledger.create(lines as any[], { session });
+    await this.ledger.create(lines as any[], { session, ordered: true });
     return doc;
   }
   /** Cash-only convenience. */

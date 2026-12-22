@@ -13,6 +13,7 @@ export function RateStrip() {
         <span key={g.key} className="flex items-baseline gap-1.5 text-sm">
           <span className="text-muted">{g.label.replace('Gold ', '').replace('Silver', 'Silver')}{g.metal === 'GOLD' ? '' : ''}</span>
           <span className={`num font-semibold ${c ? 'text-gold-deep' : 'text-muted'}`}>{c ? formatINR(c.ratePerGramPaise, { decimals: false }) : 'not set'}</span>
+          {c?.source === 'BRANCH' && <span className="rounded bg-gold-wash px-1 text-[10px] font-medium uppercase text-gold-deep" title="This branch uses its own rate, not the head-office rate">branch</span>}
         </span>
       ))}
       <span className="text-xs text-muted">{isError ? 'rates unavailable' : latest ? `/g · updated ${timeIST(latest)}` : '/g'}</span>

@@ -4,6 +4,7 @@ import { CurrentUser, RequirePermission, Roles } from '../../common/decorators';
 import { pdfFile } from '../print/pdf-response';
 import { PdfService } from '../print/pdf.service';
 import { DashboardService } from './dashboard.service';
+import { PurchaseReportService } from './purchase-report.service';
 import { reportPdfDoc, toCsv } from './report-formats';
 import { Report } from './report.types';
 import { ReportQueryDto } from './reports.dto';
@@ -11,7 +12,7 @@ import { ReportsService } from './reports.service';
 
 @Controller()
 export class ReportsController {
-  constructor(private svc: ReportsService, private dash: DashboardService, private pdf: PdfService) {}
+  constructor(private svc: ReportsService, private dash: DashboardService, private pdf: PdfService, private purchaseReport: PurchaseReportService) {}
 
   /** json (default) · csv (rupees/grams, opens in Excel) · pdf (landscape A4). */
   private async out(r: Report, q: ReportQueryDto, slug: string) {
@@ -26,6 +27,10 @@ export class ReportsController {
   // Sales: staff see their own sales only; owners their branches; admin everything.
   @Get('reports/sales') @RequirePermission('report.view')
   async sales(@Query() q: ReportQueryDto, @CurrentUser() u: AuthUser) { return this.out(await this.svc.sales(q, u), q, 'sales'); }
+
+  /** What was bought from suppliers: by day / month / year / financial year, or by supplier. */
+  @Get('reports/purchases') @RequirePermission('report.view') @Roles('ADMIN', 'OWNER')
+  async purchases(@Query() q: ReportQueryDto, @CurrentUser() u: AuthUser) { return this.out(await this.purchaseReport.purchases(q, u), q, 'purchases'); }
 
   @Get('reports/branch-comparison') @RequirePermission('report.all')
   async comparison(@Query() q: ReportQueryDto) { return this.out(await this.svc.branchComparison(q), q, 'branch-comparison'); }

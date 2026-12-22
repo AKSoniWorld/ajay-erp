@@ -43,7 +43,7 @@ appendOnly(DairyPaymentSchema, 'DairyPayment');
 export class DairyLedger {
   @Prop({ type: Types.ObjectId, required: true, index: true }) schemeId: Types.ObjectId;
   @Prop({ required: true, enum: ['CREDIT', 'DEBIT'] }) direction: 'CREDIT' | 'DEBIT';
-  @Prop({ required: true, enum: ['PAYMENT', 'BONUS', 'INVOICE', 'MANUAL'] }) kind: 'PAYMENT' | 'BONUS' | 'INVOICE' | 'MANUAL';
+  @Prop({ required: true, enum: ['PAYMENT', 'BONUS', 'INVOICE', 'MANUAL', 'GOLD_CONVERSION', 'GOLD_REVERSAL'] }) kind: 'PAYMENT' | 'BONUS' | 'INVOICE' | 'MANUAL' | 'GOLD_CONVERSION' | 'GOLD_REVERSAL';
   @Prop({ required: true }) amountPaise: number; // always positive
   @Prop({ type: Types.ObjectId }) invoiceId?: Types.ObjectId;
   @Prop() invoiceNumber?: string;

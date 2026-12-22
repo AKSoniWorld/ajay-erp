@@ -1,0 +1,70 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '@/lib/api';
+import { dateTimeIST } from '@/lib/format';
+import { Button } from '@/components/ui/Button';
+import { Field, Input } from '@/components/ui/Field';
+import { Modal } from '@/components/ui/Modal';
+
+export const HUID_RE = /^[A-Za-z0-9]{6}$/;
+const STATUS: Record<string, string> = { IN_STOCK: 'In stock', SOLD: 'Sold', VOID: 'Void' };
+
+/** HUIDs of one product: see them, add new ones (one per piece in stock), void a wrong one. */
+export function HuidDialog({ product, branchId, canWrite, onClose }: { product: { _id: string; name: string; sku: string }; branchId: string; canWrite: boolean; onClose: () => void }) {
+  const qc = useQueryClient(), [text, setText] = useState('');
+  const q = useQuery({ queryKey: ['huid', product._id], queryFn: () => api<any>('/huid', { query: { productId: product._id, limit: 100 } }) });
+  const list = text.split(/[\s,;]+/).map(s => s.trim().toUpperCase()).filter(Boolean), bad = list.filter(h => !HUID_RE.test(h));
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['huid'] }); setText(''); };
+  const add = useMutation({ mutationFn: () => api('/huid', { body: { productId: product._id, branchId, huids: list } }), onSuccess: refresh });
+  const voidH = useMutation({ mutationFn: (id: string) => api(`/huid/${id}/void`, { body: { reason: 'Entered by mistake' } }), onSuccess: refresh });
+  return (
+    <Modal title={`HUID — ${product.name}`} onClose={onClose}>
+      <p className="text-sm text-muted">{product.sku}. One 6-character HUID per hallmarked piece. You can add only as many as you have pieces in stock.</p>
+      {canWrite && <>
+        <Field label="Add HUIDs" hint="Separate with space, comma or new line"><textarea className="w-full rounded border border-line bg-surface px-3 py-2 text-sm uppercase" rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="AB12CD  XY99ZZ" /></Field>
+        {bad.length > 0 && <p className="text-sm text-danger">Not a valid HUID (6 letters/digits): {bad.join(', ')}</p>}
+        {add.error && <p className="text-sm text-danger" role="alert">{(add.error as Error).message}</p>}
+        <Button variant="primary" busy={add.isPending} disabled={list.length === 0 || bad.length > 0} onClick={() => add.mutate()}>Add {list.length || ''} HUID{list.length === 1 ? '' : 's'}</Button></>}
+      <ul className="max-h-64 divide-y divide-line overflow-auto rounded border border-line text-sm">{(q.data?.items ?? []).map((h: any) => (
+        <li key={h._id} className="flex items-center justify-between gap-3 p-2"><span className="num font-medium">{h.huid}</span>
+          <span className="flex items-center gap-3 text-xs text-muted">{h.status === 'SOLD' ? <>Sold{h.invoiceId && <Link className="underline" to={`/invoices/${h.invoiceId}`}>{h.invoiceNumber}</Link>}</> : STATUS[h.status]}
+            {canWrite && h.status === 'IN_STOCK' && <button className="underline" onClick={() => voidH.mutate(h._id)}>Void</button>}</span></li>))}
+        {q.data && q.data.items.length === 0 && <li className="p-4 text-center text-muted">No HUIDs recorded yet.</li>}</ul>
+    </Modal>);
+}
+
+/** Type a HUID, see where that piece is. */
+export function HuidLookup({ onClose }: { onClose: () => void }) {
+  const [v, setV] = useState(''), [go, setGo] = useState('');
+  const q = useQuery({ queryKey: ['huid-lookup', go], enabled: HUID_RE.test(go), retry: false, queryFn: () => api<any>(`/huid/lookup/${go}`) });
+  const h = q.data;
+  return (
+    <Modal title="Find a HUID" onClose={onClose}>
+      <form className="flex gap-2" onSubmit={e => { e.preventDefault(); setGo(v.trim().toUpperCase()); }}><Input autoFocus value={v} onChange={e => setV(e.target.value)} placeholder="6-character HUID" maxLength={6} className="uppercase" /><Button type="submit" variant="primary" disabled={!HUID_RE.test(v)}>Find</Button></form>
+      {q.isError && <p className="text-sm text-danger" role="alert">{(q.error as Error).message}</p>}
+      {h && <div className="space-y-1 text-sm"><div><b className="num">{h.huid}</b> — {STATUS[h.status]}</div><div>{h.product?.name} <span className="text-muted">({h.product?.sku})</span></div>
+        {h.invoiceId && <div>Sold on <Link className="underline" to={`/invoices/${h.invoiceId}`}>{h.invoiceNumber}</Link>{h.soldAt && ` · ${dateTimeIST(h.soldAt)}`}</div>}
+        <ul className="mt-2 space-y-1 text-xs text-muted">{h.events.map((e: any, i: number) => <li key={i}>{dateTimeIST(e.at)} · {e.type.toLowerCase()}{e.ref ? ` ${e.ref}` : ''}</li>)}</ul></div>}
+    </Modal>);
+}
+
+/** On the bill: choose which HUIDs go with the pieces being sold. */
+export function HuidPicker({ productId, qty, required, value, onChange, offline }: { productId: string; qty: number; required: boolean; value: string[]; onChange: (v: string[]) => void; offline?: boolean }) {
+  const q = useQuery({ queryKey: ['huid', productId, 'in-stock'], enabled: !offline, queryFn: () => api<any>('/huid', { query: { productId, status: 'IN_STOCK', limit: 100 } }) });
+  const avail: string[] = (q.data?.items ?? []).map((h: any) => h.huid), [typed, setTyped] = useState('');
+  useEffect(() => { if (value.length > qty) onChange(value.slice(0, qty)); }, [qty]);   // fewer pieces → fewer HUIDs
+  if (!required && avail.length === 0 && value.length === 0) return null;
+  const toggle = (h: string) => onChange(value.includes(h) ? value.filter(x => x !== h) : value.length < qty ? [...value, h] : value);
+  const addTyped = () => { const h = typed.trim().toUpperCase(); if (HUID_RE.test(h) && !value.includes(h) && value.length < qty) onChange([...value, h]); setTyped(''); };
+  const ok = value.length === qty;
+  return (
+    <div className="rounded border border-line p-2 text-xs">
+      <div className={`font-medium ${required && !ok ? 'text-danger' : ''}`}>HUID {required ? `(compulsory — ${value.length} of ${qty})` : `(optional — ${value.length} of ${qty})`}</div>
+      {offline && <p className="mt-1 text-warn">HUID items can only be billed while connected.</p>}
+      <div className="mt-1 flex flex-wrap gap-1">{avail.map(h => <button key={h} type="button" aria-pressed={value.includes(h)} onClick={() => toggle(h)} className={`num rounded border px-1.5 py-0.5 ${value.includes(h) ? 'border-gold bg-gold-wash text-gold-deep' : 'border-line'}`}>{h}</button>)}</div>
+      <div className="mt-1 flex gap-1"><input aria-label="Type or scan a HUID" className="num w-24 rounded border border-line bg-surface px-1.5 py-0.5 uppercase" maxLength={6} value={typed} onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTyped(); } }} placeholder="type / scan" />
+        <button type="button" className="underline" onClick={addTyped}>Add</button></div>
+      {value.filter(h => !avail.includes(h)).length > 0 && <div className="mt-1 text-muted">Typed: {value.filter(h => !avail.includes(h)).join(', ')}</div>}
+    </div>);
+}

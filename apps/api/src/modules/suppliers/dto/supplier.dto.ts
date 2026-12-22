@@ -32,6 +32,8 @@ export class SupplierAdjustDto {
   @IsString() @MinLength(3) reason: string;
 }
 
+import { BulkLotFieldsDto } from '../../bulk/dto/bulk.dto';
+
 export class PurchaseItemDto {
   @IsOptional() @IsMongoId() productId?: string;     // stock item → adds to branch stock
   @IsOptional() @IsString() @MaxLength(200) description?: string; // non-stock line (packing, etc.)
@@ -39,6 +41,8 @@ export class PurchaseItemDto {
   @IsInt() @Min(0) unitCostPaise: number;       // cash price per unit — or only the making/labour per unit when settled in fine
   /** Gold/silver stock item: owe the supplier its FINE weight (net × purity %) in metal; unitCostPaise is then the cash part only. */
   @IsOptional() @IsBoolean() settleInFine?: boolean;
+  /** A COMBINED LOT line (several pieces bought together by total weight). Needs no productId; qty is 1 and unitCostPaise is the whole lot's cash price. */
+  @IsOptional() @ValidateNested() @Type(() => BulkLotFieldsDto) bulk?: BulkLotFieldsDto;
 }
 export class InitialPaymentDto {
   @IsInt() @Min(1) amountPaise: number;

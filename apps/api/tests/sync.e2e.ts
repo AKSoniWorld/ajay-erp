@@ -18,7 +18,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const push = (t: string, ops: any[], deviceId = 'dev-1') => http().post('/api/v1/sync/push').set(auth(t)).send({ deviceId, ops });
 const sale = (extra: any = {}, uuid = randomUUID()) => ({ clientUuid: uuid, type: 'SALE', payload: {
   branchId: branchA, customerId: anita, lines: [{ productId: chain }], payments: [{ mode: 'UPI', amountPaise: 7_725_000 }],
-  clientTotals: { finalPayable: 7_725_000 }, offlineAt: new Date(Date.now() - 60_000).toISOString(), provisionalNo: `OFF-D1-${++n}`, ...extra } });
+  clientTotals: { finalPayable: 7_725_000 }, offlineAt: new Date().toISOString(), provisionalNo: `OFF-D1-${++n}`, ...extra } });
 const stockQty = async () => (await http().get(`/api/v1/inventory?branchId=${branchA}`).set(auth(admin))).body.items.find((i: any) => String(i.productId) === chain)?.qty ?? 0;
 const invoice = async (id: string) => (await http().get(`/api/v1/pos/invoices/${id}`).set(auth(ownerA)).expect(200)).body;
 const setRate = (r: number) => http().post('/api/v1/rates').set(auth(admin)).send({ metal: 'GOLD', karat: 22, kind: 'SALE', ratePerGramPaise: r, reason: 'test rate' }).expect(201);
@@ -133,7 +133,7 @@ describe('Push – offline sales', () => {
     await setRate(700_000);
   });
   it('overselling is allowed and flagged, never lost', async () => {
-    const q = await stockQty(); if (q > 0) await http().post('/api/v1/inventory/adjust').set(auth(admin)).send({ productId: chain, branchId: branchA, qty: -q, note: 'zero for test' }).expect(201);
+    const q = await stockQty(); if (q !== 0) await http().post('/api/v1/inventory/adjust').set(auth(admin)).send({ productId: chain, branchId: branchA, qty: -q, note: 'zero for test' }).expect(201);
     const r = await one(staffA, [sale()]);
     expect(r).toMatchObject({ status: 'APPLIED', negativeStock: true });
     expect((await invoice(r.invoiceId)).negativeStock).toBe(true);

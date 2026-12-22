@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
+import { hasPermission } from '@ajay/shared';
 import { useAuth } from '@/lib/auth';
 import { openPdf } from '@/lib/files';
 import { dateIST, dateTimeIST, formatINR, rupeesToPaise } from '@/lib/format';
@@ -10,15 +11,16 @@ import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { PrintButton } from '@/components/ui/PrintPdf';
 import { Money } from '@/components/ui/Money';
+import { DairyGoldDialog } from '@/features/gold/GoldDialogs';
 import { num } from '@/features/pos/types';
 import { STATUS_COLOR, STATUS_TEXT } from './DairyPage';
 
-const KIND: Record<string, string> = { PAYMENT: 'Instalment paid', BONUS: 'Bonus added', INVOICE: 'Used on a bill', MANUAL: 'Correction' };
+const KIND: Record<string, string> = { PAYMENT: 'Instalment paid', BONUS: 'Bonus added', INVOICE: 'Used on a bill', MANUAL: 'Correction', GOLD_CONVERSION: 'Converted to gold', GOLD_REVERSAL: 'Gold conversion reversed' };
 
 export function SchemePage() {
   const { id } = useParams(), role = useAuth(s => s.user!.role), qc = useQueryClient();
   const q = useQuery({ queryKey: ['scheme', id], queryFn: () => api(`/dairy/schemes/${id}`) });
-  const [dlg, setDlg] = useState<null | 'collect' | 'adjust'>(null);
+  const [dlg, setDlg] = useState<null | 'collect' | 'adjust' | 'gold'>(null);
   const s = q.data;
   if (q.isError) return <div className="p-6 text-danger">{(q.error as Error).message}</div>;
   if (!s) return <div className="p-6 text-sm text-muted">Opening…</div>;
@@ -36,6 +38,7 @@ export function SchemePage() {
         </div>
         <div className="flex gap-2">
           {left > 0 && <Button variant="primary" onClick={() => setDlg('collect')}>Collect instalment</Button>}
+          {hasPermission(role, 'gold.convert') && s.balancePaise > 0 && <Button onClick={() => setDlg('gold')}>Convert to gold</Button>}
           {role === 'ADMIN' && <Button onClick={() => setDlg('adjust')}>Correct balance</Button>}
         </div>
       </div>
@@ -57,6 +60,7 @@ export function SchemePage() {
           <td className="p-3 text-right"><Money paise={e.direction === 'DEBIT' ? -e.amountPaise : e.amountPaise} /></td><td className="p-3 text-right"><Money paise={e.balanceAfter} /></td></tr>)}</tbody></table></div>
 
       {dlg === 'collect' && <CollectDialog scheme={s} left={left} onClose={() => { setDlg(null); refresh(); }} />}
+      {dlg === 'gold' && <DairyGoldDialog scheme={s} onClose={() => { setDlg(null); refresh(); }} onDone={refresh} />}
       {dlg === 'adjust' && <AdjustScheme id={s._id} onClose={() => setDlg(null)} onDone={() => { setDlg(null); refresh(); }} />}
     </div>
   );

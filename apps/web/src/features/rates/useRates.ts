@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { kvGet } from '@/offline/db';
 
 export type RateKind = 'SALE' | 'EXCHANGE' | 'MARKET';
-export interface RateCell { id: string; ratePerGramPaise: number; at: string }
+/** source: where the rate comes from — head office (GLOBAL) or this branch's own override (BRANCH). global = what head office has, when a branch overrides it. */
+export interface RateCell { id: string; ratePerGramPaise: number; at: string; source?: 'GLOBAL' | 'BRANCH'; global?: { ratePerGramPaise: number; at: string } }
 export type RatesNow = Record<string, Partial<Record<RateKind, RateCell | null>>>;
 
 export interface Grade { key: string; label: string; metal: 'GOLD' | 'SILVER'; karat?: 24 | 22 | 18; kinds: RateKind[] }
@@ -16,4 +18,15 @@ export const GRADES: Grade[] = [
 ];
 export const KIND_LABEL: Record<RateKind, string> = { SALE: 'Selling rate', EXCHANGE: 'Old metal buying rate', MARKET: 'Supplier settlement rate' };
 
-export const useRates = () => useQuery({ queryKey: ['rates'], queryFn: async () => { try { return await api<RatesNow>('/rates/current'); } catch (e) { const c = await kvGet<RatesNow>('rates'); if (c) return c; throw e; } }, staleTime: 60_000, refetchInterval: 5 * 60_000 });
+/**
+ * The rates a branch really uses (its own override, else head office). No argument = the branch this device works for;
+ * `null` = head-office rates only (the admin's global rates).
+ */
+export const useRates = (branchId?: string | null) => {
+  const active = useAuth(s => s.activeBranchId), id = branchId === undefined ? active : branchId;
+  return useQuery({
+    queryKey: ['rates', id ?? 'HO'],
+    queryFn: async () => { try { return await api<RatesNow>('/rates/current', { query: { branchId: id } }); } catch (e) { if (id === active) { const c = await kvGet<RatesNow>('rates'); if (c) return c; } throw e; } },   // offline: the copy saved on this device
+    staleTime: 60_000, refetchInterval: 5 * 60_000,
+  });
+};

@@ -25,8 +25,9 @@ services:
       TZ: Asia/Kolkata
       MONGO_URI: mongodb://mongo:27017/ajay?replicaSet=rs0
       UPLOAD_DIR: /data/uploads
+      BACKUP_DIR: /backups
       PDF_FONT_DIR: /usr/share/fonts/truetype/noto
-    volumes: ["uploads:/data/uploads"]
+    volumes: ["uploads:/data/uploads", "./backups:/backups:ro"]      # read-only: lets the app show the backup status to the admin
     depends_on:
       mongo: { condition: service_healthy }
     expose: ["3000"]
@@ -56,23 +57,48 @@ services:
       - caddy_config:/config
     depends_on: [api]
 
-  backup:                                                # daily dump of the database and the uploaded images
+  backup:                                                # daily dump of the database and the photos, checked before it is kept (see docker/backup.sh)
     image: mongo:7
     restart: unless-stopped
     depends_on:
       mongo: { condition: service_healthy }
+    environment:
+      MONGO_URI: mongodb://mongo:27017/ajay?replicaSet=rs0
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_MIN_KEEP: ${BACKUP_MIN_KEEP:-3}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}          # set it to encrypt every backup; keep it somewhere safe — without it a backup cannot be opened
+      BACKUP_OFFSITE_CMD: ${BACKUP_OFFSITE_CMD:-}        # optional: a command that copies /backups somewhere else
+      TZ: Asia/Kolkata
     volumes:
       - ./backups:/backups
       - uploads:/uploads:ro
+      - ./docker/backup.sh:/scripts/backup.sh:ro
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    healthcheck:                                         # "unhealthy" in `docker compose ps` when the last backup failed
+      test: ["CMD-SHELL", "grep -q '\"status\":\"ok\"' /backups/status.json"]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 10m
+
+  offsite:                                               # optional second copy: docker compose --profile offsite up -d  (see docs/DEPLOYMENT.md §4)
+    profiles: ["offsite"]
+    image: rclone/rclone:latest
+    restart: unless-stopped
+    environment:
+      RCLONE_CONFIG_OFFSITE_TYPE: ${OFFSITE_TYPE:-s3}
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${OFFSITE_PROVIDER:-Other}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${OFFSITE_ENDPOINT:-}
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${OFFSITE_KEY:-}
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${OFFSITE_SECRET:-}
+      OFFSITE_PATH: ${OFFSITE_PATH:-ajay-backups}
+    volumes: ["./backups:/backups:ro"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         while true; do
-          stamp=$$(date +%F-%H%M)
-          mongodump --uri="mongodb://mongo:27017/ajay?replicaSet=rs0" --archive=/backups/ajay-$$stamp.gz --gzip
-          tar czf /backups/uploads-$$stamp.tgz -C /uploads .
-          find /backups -type f \( -name 'ajay-*.gz' -o -name 'uploads-*.tgz' \) -mtime +$${BACKUP_KEEP_DAYS:-14} -delete
-          sleep 86400
+          rclone copy /backups "offsite:$$OFFSITE_PATH" --include "ajay-*" --include "uploads-*" --include "status.json" && echo "copied $$(date)" || echo "COPY FAILED $$(date)"
+          sleep 21600
         done
 
 volumes:

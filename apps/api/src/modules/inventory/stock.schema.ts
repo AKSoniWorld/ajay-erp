@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 
-export const MOVEMENT_TYPES = ['OPENING', 'PURCHASE', 'SALE', 'TRANSFER_OUT', 'TRANSFER_IN', 'ADJUST', 'RETURN'] as const;
+export const MOVEMENT_TYPES = ['OPENING', 'PURCHASE', 'SALE', 'TRANSFER_OUT', 'TRANSFER_IN', 'ADJUST', 'RETURN', 'BULK_IN'] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
 /** Derived/cached stock per product per branch. Written ONLY by InventoryService.move(). */
@@ -13,6 +13,7 @@ export class BranchStock {
 }
 export const BranchStockSchema = SchemaFactory.createForClass(BranchStock);
 BranchStockSchema.index({ productId: 1, branchId: 1 }, { unique: true });
+BranchStockSchema.index({ branchId: 1 });
 
 /** Immutable stock ledger. */
 @Schema({ timestamps: { createdAt: 'at', updatedAt: false }, versionKey: false })

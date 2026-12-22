@@ -8,6 +8,17 @@ import { CustomerPage } from '@/features/customers/CustomerPage';
 import { CustomersPage } from '@/features/customers/CustomersPage';
 import { DairyPage } from '@/features/dairy/DairyPage';
 import { SchemePage } from '@/features/dairy/SchemePage';
+import { GoldPage } from '@/features/gold/GoldPage';
+import { DayBookPage } from '@/features/daybook/DayBookPage';
+import { DiamondPage } from '@/features/diamond/DiamondPage';
+import { KarigarPage } from '@/features/karigar/KarigarPage';
+import { LoansPage } from '@/features/loans/LoansPage';
+import { RawMetalPage } from '@/features/metal/RawMetalPage';
+import { LoyaltyPage } from '@/features/loyalty/LoyaltyPage';
+import { MessagesPage } from '@/features/messages/MessagesPage';
+import { RemindersPage } from '@/features/reminders/RemindersPage';
+import { SystemPage } from '@/features/system/BackupStatus';
+import { TemplatePage } from '@/features/templates/TemplatePage';
 import { ReportsPage } from '@/features/reports/ReportsPage';
 import { AuditPage } from '@/features/audit/AuditPage';
 import { BranchesPage } from '@/features/branches/BranchesPage';
@@ -57,6 +68,17 @@ export function App() {
           <Route path="customers/:id" element={<CustomerPage />} />
           <Route path="dairy" element={<DairyPage />} />
           <Route path="dairy/:id" element={<SchemePage />} />
+          <Route path="gold" element={<GoldPage />} />
+          <Route path="diamonds" element={<DiamondPage />} />
+          <Route path="loans" element={<LoansPage />} />
+          <Route path="raw-metal" element={<RawMetalPage />} />
+          <Route path="karigar" element={<KarigarPage />} />
+          <Route path="reminders" element={<RemindersPage />} />
+          <Route path="daybook" element={<DayBookPage />} />
+          <Route path="system" element={<SystemPage />} />
+          <Route path="templates" element={<TemplatePage />} />
+          <Route path="messages" element={<MessagesPage />} />
+          <Route path="loyalty" element={<LoyaltyPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="branches" element={<BranchesPage />} />
           <Route path="users" element={<StaffPage />} />
@@ -70,7 +92,7 @@ export function App() {
           <Route path="products" element={<ProductsPage />} />
           <Route path="products/new" element={<ProductForm />} />
           <Route path="products/:id" element={<ProductForm />} />
-          {PLANNED.filter(p => !['pos', 'sync', 'products', 'invoices', 'customers', 'dairy', 'reports', 'branches', 'users', 'audit', 'inventory', 'transfers', 'suppliers'].includes(p.path)).map(p => <Route key={p.path} path={p.path} element={<ComingNext {...p} />} />)}
+          {PLANNED.filter(p => !['pos', 'sync', 'products', 'invoices', 'customers', 'dairy', 'gold', 'reports', 'branches', 'users', 'audit', 'inventory', 'transfers', 'loans', 'raw-metal', 'diamonds', 'karigar', 'reminders', 'daybook', 'messages', 'loyalty', 'system', 'templates', 'suppliers'].includes(p.path)).map(p => <Route key={p.path} path={p.path} element={<ComingNext {...p} />} />)}
           <Route path="*" element={<div className="p-6"><h1 className="font-display text-2xl">Page not found</h1></div>} />
         </Route>
       </Routes>

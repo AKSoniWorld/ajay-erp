@@ -9,6 +9,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { CancelPurchaseDto, CreatePurchaseDto, PurchaseQueryDto } from './dto/supplier.dto';
 import { Purchase } from './supplier.schema';
+import { BulkService, fineMgOf, lotPurity } from '../bulk/bulk.service';
 import { fineOf, SuppliersService } from './suppliers.service';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
@@ -20,7 +21,7 @@ export class PurchasesService {
     @InjectModel(Product.name) private products: Model<Product>,
     @InjectConnection() private conn: Connection,
     private suppliers: SuppliersService, private inventory: InventoryService,
-    private numbering: NumberingService, private branches: BranchesService,
+    private numbering: NumberingService, private branches: BranchesService, private bulk: BulkService,
   ) {}
 
   private assertBranch(user: AuthUser, branchId: any) {
@@ -41,7 +42,15 @@ export class PurchasesService {
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Each product can appear once; increase qty instead');
     const prods = ids.length ? await this.products.find({ _id: { $in: ids }, active: true }).lean() : [];
     const byId = new Map(prods.map(p => [String(p._id), p]));
-    const items = dto.items.map(i => {
+    const items: any[] = dto.items.map(i => {
+      if (i.bulk) {                                                  // combined lot: becomes a BulkStock lot, not a product
+        if (i.productId) throw new BadRequestException('A combined-lot line cannot also be a product');
+        const purity = lotPurity(i.bulk), b = i.bulk;
+        const fineMg = i.settleInFine ? fineMgOf(b.netMg, purity) : 0;
+        return { description: i.description ?? `Combined stock: ${b.pieces} pcs ${b.metal === 'GOLD' ? `${b.karat}K gold` : `silver ${purity}%`}, ${(b.netMg / 1000).toFixed(3)} g`,
+          qty: 1, unitCostPaise: i.unitCostPaise, amountPaise: i.unitCostPaise, settleInFine: !!i.settleInFine, metal: i.settleInFine ? b.metal : undefined, fineMg,
+          bulk: { ...b, purityPct: purity } };
+      }
       if (!i.productId && !i.description) throw new BadRequestException('Each line needs a product or a description');
       const p = i.productId ? byId.get(i.productId) : undefined;
       if (i.productId && !p) throw new BadRequestException(`Product ${i.productId} not found or inactive`);
@@ -61,9 +70,15 @@ export class PurchasesService {
 
     return this.conn.transaction(async session => {
       const number = await this.numbering.next(dto.branchId, 'PU', session);
+      const pid = new Types.ObjectId();
+      for (const i of items)                                          // combined lots are created in this same transaction, linked to this purchase
+        if (i.bulk) {
+          const lot = await this.bulk.createLot({ ...i.bulk, branchId: dto.branchId }, user, session, { kind: 'PURCHASE', purchaseId: String(pid), supplierId: dto.supplierId }, `Purchase ${number}`);
+          i.bulkLotId = lot._id; i.lotNo = lot.lotNo;
+        }
       let p: any;
       try {
-        [p] = await this.model.create([{ number, supplierId: oid(dto.supplierId), branchId: oid(dto.branchId), billNo: dto.billNo,
+        [p] = await this.model.create([{ _id: pid, number, supplierId: oid(dto.supplierId), branchId: oid(dto.branchId), billNo: dto.billNo,
           billDate: dto.billDate, items, subtotalPaise, gstPaise, totalPaise, fineGoldMg, fineSilverMg, paidPaise,
           remarks: dto.remarks, createdBy: oid(user.id) }], { session });
       } catch (e: any) {
@@ -101,6 +116,8 @@ export class PurchasesService {
             throw e;
           }
         }
+      for (const i of p.items as any[])                               // a combined lot is taken back only if nobody has used it
+        if (i.bulkLotId) await this.bulk.voidForPurchase(String(i.bulkLotId), String(p._id), user, session);
       if (p.totalPaise || p.fineGoldMg || p.fineSilverMg)
         await this.suppliers.moveAccounts(String(p.supplierId), { cash: -p.totalPaise, gold: -p.fineGoldMg, silver: -p.fineSilverMg },
           { kind: 'PURCHASE_CANCEL', purchaseId: p._id, purchaseNo: p.number, billNo: p.billNo, branchId: p.branchId, note: dto.reason, createdBy: oid(user.id) }, session);

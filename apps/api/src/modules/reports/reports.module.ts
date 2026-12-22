@@ -10,16 +10,17 @@ import { RawStock, RawStockSchema } from '../exchange/raw.schema';
 import { BranchStock, BranchStockSchema, StockMovement, StockMovementSchema } from '../inventory/stock.schema';
 import { Invoice, InvoiceSchema } from '../pos/invoice.schema';
 import { PrintModule } from '../print/print.module';
-import { Supplier, SupplierLedger, SupplierLedgerSchema, SupplierSchema } from '../suppliers/supplier.schema';
+import { Purchase, PurchaseSchema, Supplier, SupplierLedger, SupplierLedgerSchema, SupplierSchema } from '../suppliers/supplier.schema';
 import { Transfer, TransferSchema } from '../transfers/transfer.schema';
 import { DashboardService } from './dashboard.service';
+import { PurchaseReportService } from './purchase-report.service';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
-      { name: Invoice.name, schema: InvoiceSchema }, { name: Exchange.name, schema: ExchangeSchema },
+      { name: Invoice.name, schema: InvoiceSchema }, { name: Purchase.name, schema: PurchaseSchema }, { name: Exchange.name, schema: ExchangeSchema },
       { name: StockMovement.name, schema: StockMovementSchema }, { name: BranchStock.name, schema: BranchStockSchema },
       { name: RawStock.name, schema: RawStockSchema }, { name: DairyPayment.name, schema: DairyPaymentSchema },
       { name: DairyScheme.name, schema: DairySchemeSchema }, { name: DairyLedger.name, schema: DairyLedgerSchema },
@@ -31,6 +32,6 @@ import { ReportsService } from './reports.service';
     PrintModule,
   ],
   controllers: [ReportsController],
-  providers: [ReportsService, DashboardService],
+  providers: [ReportsService, DashboardService, PurchaseReportService],
 })
 export class ReportsModule {}

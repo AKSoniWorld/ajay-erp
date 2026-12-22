@@ -47,6 +47,30 @@ describe('A4 invoice document', () => {
   });
 });
 
+describe('invoice shows the applied rate and the making charge', () => {
+  const priced = () => {
+    const lines = [{ name: 'Gold Chain', sku: 'G-000001', metalValue: 7_000_000, making: 500_000, hsn: '7113', qty: 1, karat: 22, grossMg: 10_500, netMg: 10_000,
+      ratePerGramPaise: 700_000, makingType: 'PER_GRAM' as const, makingValue: 50_000 }];
+    const r = calculate({ lines });
+    return { ...toCustomerInvoice(r, lines, { customer: 'Anita' }), document: { number: 'RNC1-2627-000001', type: 'SALE', status: 'FINAL', date: new Date('2026-10-26T06:00:00Z') },
+      branch: { name: 'Main', state: 'Jharkhand' }, customer: { name: 'Anita' } };
+  };
+  it('has Rate/g and Making columns, the rate, the method and the making total', () => {
+    for (const paper of ['A4', 'A5'] as const) {
+      const t = text(buildInvoiceDoc(priced(), { ...o, paper }));
+      for (const s of ['Rate/g', 'Making', '7,000', '5,000', 'Making: Rs. 500/g', 'Jewellery value', 'Making charges']) expect(t).toContain(s);
+    }
+  });
+  it('still prints a bill made before these fields existed', () => {
+    const old = priced(); old.items = old.items.map(({ ratePerGramPaise, makingType, makingValue, ...i }: any) => i);
+    expect(() => buildInvoiceDoc(old, o)).not.toThrow();
+  });
+  it('a rate with paise is shown with paise', () => {
+    const v: any = priced(); v.items[0].ratePerGramPaise = 700_123;
+    expect(text(buildInvoiceDoc(v, o))).toContain('7,001.23');
+  });
+});
+
 describe('receipt document', () => {
   it('shows number, amount and words', () => {
     const t = text(buildReceiptDoc({ title: 'ADVANCE RECEIPT', receiptNo: 'RNC1-AR-2627-000001', date: new Date(),

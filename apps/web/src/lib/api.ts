@@ -52,8 +52,9 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
 const safeJson = (t: string) => { try { return JSON.parse(t); } catch { return { message: t }; } };
 
 /** Authenticated download (PDF etc.): the browser cannot send our bearer token on a plain link, so fetch it as a blob. */
-export async function apiBlob(path: string): Promise<Blob> {
-  const call = () => fetch(`${BASE}${path}`, { headers: useAuth.getState().accessToken ? { Authorization: `Bearer ${useAuth.getState().accessToken}` } : {} });
+export async function apiBlob(path: string, post?: object): Promise<Blob> {
+  const call = () => fetch(`${BASE}${path}`, { ...(post && { method: 'POST', body: JSON.stringify(post) }),
+    headers: { ...(post && { 'Content-Type': 'application/json' }), ...(useAuth.getState().accessToken ? { Authorization: `Bearer ${useAuth.getState().accessToken}` } : {}) } });
   let res = await call();
   if (res.status === 401 && useAuth.getState().refreshToken) {
     if ((await refreshSession()) === 'ok') res = await call();

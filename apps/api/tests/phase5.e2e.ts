@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
+import { Types } from 'mongoose';
 import { addMonths } from '../src/engines/dairy.engine';
 import { financialYearCode } from '../src/engines/numbering';
 
@@ -175,7 +176,7 @@ describe('Phase 5 – admin corrections and integrity', () => {
     expect(await getScheme(scheme)).toMatchObject({ balancePaise: 10_000, status: 'COMPLETED' });
   });
   it('ledger always reconciles with the balance, and is append-only', async () => {
-    const rows = await ledgerModel.find({ schemeId: scheme }).lean();
+    const rows = await ledgerModel.find({ schemeId: new Types.ObjectId(scheme) }).lean();
     const net = rows.reduce((a: number, e: any) => a + (e.direction === 'CREDIT' ? e.amountPaise : -e.amountPaise), 0);
     expect(net).toBe((await getScheme(scheme)).balancePaise);
     await expect(ledgerModel.updateOne({}, { amountPaise: 1 })).rejects.toThrow('append-only');

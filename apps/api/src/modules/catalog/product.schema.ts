@@ -14,10 +14,11 @@ export class Product {
   @Prop({ required: true }) grossMg: number;        // integer milligrams
   @Prop({ required: true }) netMg: number;          // metal weight (≤ gross)
   /** PER_GRAM: paise per gram · FLAT: paise · PERCENT: basis points (1250 = 12.5%) */
-  @Prop({ required: true, enum: ['PER_GRAM', 'FLAT', 'PERCENT'] }) makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  @Prop({ required: true, enum: ['PER_GRAM', 'FLAT', 'PERCENT'], default: 'FLAT' }) makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT';
   @Prop({ required: true, default: 0 }) makingValue: number;
   @Prop({ default: 0 }) stoneValuePaise: number;   // diamonds/stones, added to jewellery value as-is
   @Prop({ default: '7113' }) hsn: string;
+  @Prop({ default: false }) huidRequired: boolean;   // hallmarked item: billing needs one HUID per piece
   @Prop({ type: [String], default: [] }) images: string[];
   @Prop({ required: true }) qrPayload: string;      // "AJ:<SKU>"
   @Prop({ default: true }) active: boolean;

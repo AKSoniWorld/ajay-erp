@@ -7,7 +7,7 @@ import { Product } from '../catalog/product.schema';
 import { BranchStock, MovementType, StockMovement } from './stock.schema';
 
 const SIGN: Record<MovementType, 1 | -1 | 0> = {
-  OPENING: 1, PURCHASE: 1, SALE: -1, TRANSFER_OUT: -1, TRANSFER_IN: 1, RETURN: 1, ADJUST: 0,
+  OPENING: 1, PURCHASE: 1, SALE: -1, TRANSFER_OUT: -1, TRANSFER_IN: 1, RETURN: 1, ADJUST: 0, BULK_IN: 1,
 };
 const oid = (s: string) => new Types.ObjectId(s);
 

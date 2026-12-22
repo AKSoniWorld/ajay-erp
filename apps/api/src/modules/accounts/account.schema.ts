@@ -11,7 +11,7 @@ export class CustomerAccount {
 }
 export const CustomerAccountSchema = SchemaFactory.createForClass(CustomerAccount);
 
-export const LEDGER_KINDS = ['ADVANCE_RECEIPT', 'ADVANCE_USED', 'ADVANCE_REFUND', 'DUE_CREATED', 'DUE_PAYMENT', 'MANUAL'] as const;
+export const LEDGER_KINDS = ['ADVANCE_RECEIPT', 'ADVANCE_USED', 'ADVANCE_REFUND', 'DUE_CREATED', 'DUE_PAYMENT', 'MANUAL', 'ADVANCE_TO_GOLD', 'ADVANCE_FROM_GOLD'] as const;
 export type LedgerKind = (typeof LEDGER_KINDS)[number];
 
 /** Immutable statement lines. delta is signed and applies to that account's balance. */
