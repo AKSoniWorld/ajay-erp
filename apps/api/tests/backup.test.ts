@@ -8,6 +8,8 @@ import { join, resolve } from 'path';
  * docker/backup.sh with a stand-in `mongodump` (no database needed): a good backup is kept and reported; a failed, empty or corrupt
  * one is never kept and — the old bug — never deletes the good backups already there.
  */
+/** These run the real shell scripts with stand-in programs, which needs a Unix shell. On Windows run them in WSL or Docker (they also run in CI on Linux). */
+const suite = process.platform === 'win32' ? describe.skip : describe;
 const SCRIPT = resolve(__dirname, '../../../docker/backup.sh');
 let root: string, bin: string, backups: string, uploads: string;
 
@@ -33,7 +35,7 @@ const files = () => readdirSync(backups).filter(f => !f.startsWith('.') && f !==
 /** an older backup set, with a modification date `daysOld` days ago */
 const oldSet = (stamp: string, daysOld: number) => { for (const n of [`ajay-${stamp}.gz`, `uploads-${stamp}.tgz`]) { const p = join(backups, n); writeFileSync(p, 'old backup'); const t = new Date(Date.now() - daysOld * 86_400_000); utimesSync(p, t, t); } };
 
-describe('a good backup', () => {
+suite('a good backup', () => {
   it('writes the database dump and the photos, checks them, and reports success', () => {
     const r = run(); expect(r.status).toBe(0);
     const f = files(); expect(f.filter(n => /^ajay-.*\.gz$/.test(n))).toHaveLength(1); expect(f.filter(n => /^uploads-.*\.tgz$/.test(n))).toHaveLength(1);
@@ -42,7 +44,7 @@ describe('a good backup', () => {
   });
 });
 
-describe('a bad backup', () => {
+suite('a bad backup', () => {
   it('a failed dump is reported and never touches the good backups — even ones older than the keep period (the old bug)', () => {
     oldSet('2020-01-01-000000', 400); oldSet('2020-01-02-000000', 399);
     const r = run({ FAKE_DUMP: 'fail' }); expect(r.status).not.toBe(0);
@@ -61,7 +63,7 @@ describe('a bad backup', () => {
   });
 });
 
-describe('keeping and tidying', () => {
+suite('keeping and tidying', () => {
   it('after a good backup old sets go, but the newest few are always kept', () => {
     for (let d = 1; d <= 5; d++) oldSet(`2020-01-0${d}-000000`, 100 - d);                            // 5 old sets, all past the 14 days
     expect(run({ BACKUP_KEEP_DAYS: '14', BACKUP_MIN_KEEP: '3' }).status).toBe(0);
@@ -75,7 +77,7 @@ describe('keeping and tidying', () => {
   });
 });
 
-describe('encryption and a second copy', () => {
+suite('encryption and a second copy', () => {
   it('with a passphrase every file is encrypted and can be opened again with it', () => {
     expect(run({ BACKUP_PASSPHRASE: 'correct horse' }).status).toBe(0);
     const enc = files().find(n => n.startsWith('ajay-'))!; expect(enc).toMatch(/\.gz\.enc$/); expect(status().encrypted).toBe(true);
@@ -93,7 +95,7 @@ describe('encryption and a second copy', () => {
   });
 });
 
-describe('restore script', () => {
+suite('restore script', () => {
   const restore = resolve(__dirname, '../../../scripts/restore.sh');
   const fakeDocker = () => { const log = join(root, 'docker.log'); writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "ARGS: $*" >> ${log}\ncase " $* " in *" exec "*) cat >> ${log}.in;; esac\nexit 0\n`); chmodSync(join(bin, 'docker'), 0o755); return log; };
   it('refuses without the confirmation, and restores (decrypting) with --yes', () => {

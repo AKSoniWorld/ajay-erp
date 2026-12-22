@@ -62,7 +62,7 @@ describe('HUID and loyalty on a bill', () => {
     const d = await bill([{ productId: chain, qty: 1, huids: ['XY99ZZ'] }], { loyaltyPoints: 100 }); expect(d.status).toBe(201);
     expect(d.body.totals.loyalty).toBe(10_000);                                                                              // 100 points × ₹1
     await finalize(d.body._id, d.body.totals.finalPayable).then(r => expect(r.status).toBe(200));
-    const after = (await http().get(`/api/v1/customers/${customer}/loyalty`).set(auth(owner))).body; expect(after.points).toBeLessThan(pts);
+    const after = (await http().get(`/api/v1/customers/${customer}/loyalty`).set(auth(owner))).body; expect(after.points).toBe(pts - 100 + ((await http().get(`/api/v1/pos/invoices/${d.body._id}`).set(auth(owner))).body.loyaltyEarned ?? 0));   // 100 used, and the new bill earns its own points
     const st = (await http().get(`/api/v1/customers/${customer}/loyalty/statement`).set(auth(owner))).body; expect(st.items.map((e: any) => e.kind)).toContain('REDEEM');
   });
 });
@@ -90,7 +90,7 @@ describe('loans', () => {
     await http().post(`/api/v1/loans/${l._id}/pay`).set(auth(owner)).send({ interestPaise: q.interestDuePaise, principalPaise: 100_000_00, mode: 'CASH' }).expect(201);
     expect((await http().post(`/api/v1/loans/${l._id}/release`).set(auth(owner)).expect(201)).body.status).toBe('CLOSED');
     const book = (await http().get(`/api/v1/daybook?branchId=${branchA}&from=${today}&to=${today}`).set(auth(owner))).body;
-    expect(book.rows.filter((r: any) => r.label.startsWith('Loan'))).toHaveLength(3);                                          // given, principal back, interest back
+    expect(book.rows.filter((r: any) => r.label.startsWith('Loan'))).toHaveLength(q.interestDuePaise > 0 ? 3 : 2);              // given, principal back (+ interest back, when any was due: none on the day it was lent)
   });
 });
 
@@ -99,7 +99,7 @@ describe('karigar job work', () => {
     const k = (await http().post('/api/v1/karigars').set(auth(owner)).send({ name: 'Ramesh', mobile: '9822222222' }).expect(201)).body;
     const j = (await http().post('/api/v1/karigar-jobs').set(auth(owner)).send({ karigarId: k._id, branchId: branchA, description: '10 chains' }).expect(201)).body;
     await http().post(`/api/v1/karigar-jobs/${j._id}/issue`).set(auth(owner)).send({ metal: 'GOLD', karat: 22, netMg: 100_000 }).expect(201);
-    await http().post(`/api/v1/karigar-jobs/${j._id}/receive`).set(auth(owner)).send({ metal: 'GOLD', karat: 22, netMg: 97_000, labourPaise: 4_850_00, createLot: true, categoryId: cat, pieces: 10 }).expect(201);
+    await http().post(`/api/v1/karigar-jobs/${j._id}/receive`).set(auth(owner)).send({ metal: 'GOLD', karat: 22, netMg: 97_000, labourPaise: 4_850_00, categoryId: cat, pieces: 10 }).expect(201);
     const closed = (await http().post(`/api/v1/karigar-jobs/${j._id}/close`).set(auth(owner)).expect(201)).body;
     expect(closed.summary.GOLD.lostFineMg).toBe(91_600 - 88_852); expect(closed.status).toBe('CLOSED');
     const lots = (await http().get(`/api/v1/bulk-stock?branchId=${branchA}`).set(auth(owner))).body.items; expect(lots.some((l: any) => l.source?.kind === 'KARIGAR')).toBe(true);

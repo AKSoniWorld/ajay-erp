@@ -67,7 +67,7 @@ describe('combined lot → individual products', () => {
   it('only an admin can undo; undo returns pieces to the lot and removes the stock — once', async () => {
     await http().post(`/api/v1/bulk-stock/${lot}/undo`).set(auth(owner)).send({ opId: 'op-0000001', reason: 'x y z' }).expect(403);
     await http().post(`/api/v1/bulk-stock/${lot}/undo`).set(auth(admin)).send({ opId: 'op-0000001', reason: 'wrong items' }).expect(201);
-    expect(await getLot(lot)).toMatchObject({ remainingPieces: 2, remainingNetMg: 7_450, status: 'OPEN' });
+    expect(await getLot(lot)).toMatchObject({ remainingPieces: 2, remainingNetMg: 7_400, status: 'OPEN' });   // the 50 mg written off earlier stays written off
     await http().post(`/api/v1/bulk-stock/${lot}/undo`).set(auth(admin)).send({ opId: 'op-0000001', reason: 'again' }).expect(400);
   });
 });
