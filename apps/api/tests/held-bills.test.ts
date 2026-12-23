@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { randomUUID } from 'crypto';
 import { Types } from 'mongoose';
-import { computeHash } from '../src/modules/pos/pos.service';
+import { computeHash } from '../src/modules/pos/bill-hash';
 import { CUST, PLAIN, PROD, REG, WITH_GST, billing, person } from './helpers/billing';
 
 /** Bills made without internet that the server could not finish by itself, and what the owner can do with them. */

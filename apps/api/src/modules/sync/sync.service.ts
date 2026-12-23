@@ -108,7 +108,7 @@ export class SyncService {
     // Re-price with the rates that were in force when the sale was made (not today's)
     const draft: any = await this.pos.createDraft({ branchId: dto.branchId, customerId, lines: dto.lines, exchanges: dto.exchanges,
       dairy: dto.dairy, advancePaise: dto.advancePaise, discountPaise: dto.discountPaise, taxMode: dto.taxMode, rateOverrides: dto.rateOverrides,
-      remarks: dto.remarks, clientUuid: op.clientUuid } as any, user, { asOf, offline: { provisionalNo: dto.provisionalNo, deviceId } });
+      remarks: dto.remarks, printPhotos: dto.printPhotos, clientUuid: op.clientUuid } as any, user, { asOf, offline: { provisionalNo: dto.provisionalNo, deviceId } });
     const base = { invoiceId: String(draft._id), provisionalNo: dto.provisionalNo };
     if (draft.totals.finalPayable !== dto.clientTotals.finalPayable)
       return { status: 'NEEDS_REVIEW', result: base, error: `Price differs: the device charged ${dto.clientTotals.finalPayable} paise, the server prices this sale at ${draft.totals.finalPayable} paise (rates as of the sale time). The draft is kept for review.` };

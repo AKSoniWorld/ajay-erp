@@ -12,6 +12,7 @@ import { PrintButton } from '@/components/ui/PrintPdf';
 import { KeyHint } from '@/components/ui/Status';
 import { applyLocalSale, loadPricing, localReady, localSchemes, rateMap } from '@/offline/local';
 import { ReceiptData, printProvisional } from '@/offline/receipt';
+import { uploadPhoto } from '@/lib/photo';
 import { newId } from '@/offline/db';
 import { useSync } from '@/offline/store';
 import { FINISH_TIMEOUT_MS, cutOffSales, enqueue, holdSale, nextProvisionalNo, releaseSale } from '@/offline/sync';
@@ -19,6 +20,7 @@ import { AdvancePanel, DairyPanel, SchemeLite } from './AccountPanels';
 import { CustomerPicker } from './CustomerPicker';
 import { ExchangePanel } from './ExchangePanel';
 import { ItemSearch } from './ItemSearch';
+import { NewItemDialog } from './NewItemDialog';
 import { PaymentPanel, paise, payRows } from './PaymentPanel';
 import { CartLine, CustomerLite, DEFAULT_PURITY, DairyRow, ExRow, PayRow, SearchItem, gradeLabel, num, toExchange } from './types';
 import { GoldPanel, GoldRow, gramsToMg } from '@/features/gold/GoldPosPanel';
@@ -32,8 +34,11 @@ const newExRow = (): ExRow => ({ metal: 'GOLD', gross: '', less: '', purity: DEF
 /** Grams typed as text → milligrams. */
 const mgOfG = (t: string) => Math.max(0, Math.round(num(t) * 1000));
 /** What the server prices: the product plus the making method/value the cashier chose. */
-const lineBody = (l: CartLine) => ({ productId: l.productId, qty: l.qty, ...(l.huids?.length && { huids: l.huids }), ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }) });
+const lineBody = (l: CartLine) => ({ productId: l.productId, qty: l.qty, ...(l.huids?.length && { huids: l.huids }), ...(l.newItem && { newItem: l.newItem }), ...(l.photo && { photo: l.photo }), ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }) });
 const gradeOf = (l: CartLine): string | null => (l.metal === 'GOLD' ? (l.karat ? `GOLD_${l.karat}K` : null) : l.metal === 'SILVER' ? 'SILVER' : null);
+/** Photos on the printed bill: the last choice on this till is kept. */
+const PHOTOS_KEY = 'ajay:print-photos';
+const photosWanted = () => { try { return localStorage.getItem(PHOTOS_KEY) !== 'no'; } catch { return true; } };
 interface Done { id?: string; number: string; payable: number; due: number; provisional?: boolean; receipt?: ReceiptData }
 
 export function PosPage() {
@@ -54,6 +59,8 @@ export function PosPage() {
   const [draft, setDraft] = useState<HeldDraft | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [notice, setNotice] = useState(''), [provPaper, setProvPaper] = useState<'' | Paper>('');
+  const [typing, setTyping] = useState<CartLine | 'new' | null>(null), [printPhotos, setPrintPhotos] = useState(photosWanted);
+  const choosePhotos = (on: boolean) => { setPrintPhotos(on); try { localStorage.setItem(PHOTOS_KEY, on ? 'yes' : 'no'); } catch { /* only not remembered */ } };
   const searchRef = useRef<HTMLInputElement>(null), customerRef = useRef<HTMLInputElement>(null), payRef = useRef<HTMLInputElement>(null);
   const exRef = useRef<HTMLInputElement>(null), dairyRef = useRef<HTMLInputElement>(null);
   const canGst = branch?.gstRegistered !== false;               // the server refuses GST in an unregistered branch, also on bills sent later
@@ -175,12 +182,14 @@ export function PosPage() {
         makingType: i.makingType ?? 'FLAT',
         makingValue: i.makingValue ?? 0,
         huidRequired: i.huidRequired,
+        image: i.images?.[0],
       }];
       if (ex.qty >= ex.stock) { setNotice(`Only ${ex.stock} of ${i.name} in stock.`); return c; }
       return c.map(l => (l.productId === i._id ? { ...l, qty: l.qty + 1 } : l));
     });
   };
-  const setQty = (id: string, d: number) => setCart(c => c.flatMap(l => l.productId !== id ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: Math.min(l.qty + d, l.stock) }]));
+  const setQty = (id: string, d: number) => setCart(c => c.flatMap(l => l.productId !== id ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: Math.min(l.qty + d, l.stock), ...(l.newItem && l.huids && { huids: l.huids.slice(0, l.qty + d) }) }]));
+  const putTyped = (l: CartLine) => { setCart(c => (c.some(x => x.productId === l.productId) ? c.map(x => (x.productId === l.productId ? l : x)) : [...c, l])); setTyping(null); setNotice(''); };
   const chooseCustomer = (c: CustomerLite | null) => { setCustomer(c); setDairyRows([]); setAdvText(''); setGoldRows([]); setLoyaltyText(''); setMetalText(''); };   // balances belong to one customer
 
   // ---- finish ----
@@ -194,7 +203,7 @@ export function PosPage() {
       const meta = { label: `${customer!.name} · ${cart.length} item${cart.length > 1 ? 's' : ''}`, amountPaise: payable };
       const payload = (provisionalNo: string, offlineAt: string) => buildOfflineSalePayload({
         branchId: branch!._id, customer: customer!, lines, exchanges: exchangesBody, dairy: dairyBody, discountPaise: discountReq, rateOverrides: hasRateEdit ? rateOverrides : undefined,
-        taxMode: effTax, payments, allowDue: due > 0, payablePaise: payable, offlineAt, provisionalNo });
+        taxMode: effTax, payments, allowDue: due > 0, payablePaise: payable, offlineAt, provisionalNo, printPhotos });
       const saveHere = async (offlineAt: string, clientUuid?: string): Promise<Done> => {
         const provisionalNo = await nextProvisionalNo(), showFine = branch!.exchangeDisplay === 'AMOUNT_AND_FINE_WEIGHT';
         const fine = (m: string) => ((qData.exchanges ?? []) as any[]).filter(e => e.metal === m).reduce((s, e) => s + e.fineMg, 0);
@@ -209,7 +218,7 @@ export function PosPage() {
       };
       if (viaQueue) return saveHere(new Date().toISOString());
 
-      const extra = { exchanges: exchangesBody, dairy: dairyBody, advancePaise: advanceReq, discountPaise: discountReq, taxMode: effTax, rateOverrides, gold: goldBody, loyaltyPoints: loyaltyPts, metalAccountFineMg: metalFine };
+      const extra = { exchanges: exchangesBody, dairy: dairyBody, advancePaise: advanceReq, discountPaise: discountReq, taxMode: effTax, rateOverrides, gold: goldBody, loyaltyPoints: loyaltyPts, metalAccountFineMg: metalFine, printPhotos };
       const timeoutMs = FINISH_TIMEOUT_MS;
       const r = await finishOnce({
         draft, newId, onDraft: setDraft,
@@ -242,7 +251,7 @@ export function PosPage() {
     F8: () => payRef.current?.focus(),
     F9: finishNow,
   }), [canFinish, finish, exRows.length]);
-  useHotkeys(done ? {} : keys);
+  useHotkeys(done || typing ? {} : keys);
   useEffect(() => {                                           // Enter starts the next bill once this one is saved
     if (!done) return;
     const h = (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); reset(); } };
@@ -270,6 +279,7 @@ export function PosPage() {
         {/* find */}
         <section className="flex min-h-0 flex-col border-b border-line p-4 lg:border-b-0 lg:border-r">
           <ItemSearch ref={searchRef} branchId={branch._id} onPick={add} offline={local} />
+          <Button className="mt-3" onClick={() => setTyping('new')}>+ Item not in the system</Button>
           {notice && <p className="mt-2 text-sm text-warn" role="status">{notice}</p>}
         </section>
 
@@ -288,9 +298,19 @@ export function PosPage() {
                 <tbody>{cart.map(l => (
                   <tr key={l.productId} className="border-b border-line align-top">
                        <td className="py-3 pr-2">
-          <div className="font-medium">{l.name}</div>
-          <div className="text-xs text-muted">
-            {l.sku} · {gradeLabel(l)} · net {grams(l.netMg)}
+          <div className="flex gap-3">
+            {(l.photo ?? l.image) && <img src={l.photo ?? l.image} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} className="h-14 w-14 rounded border border-line object-cover" />}
+            <div className="min-w-0">
+              <div className="font-medium">{l.name}</div>
+              <div className="text-xs text-muted">
+                {l.sku} · {gradeLabel({ ...l, purityPct: l.newItem?.purityPct })} · net {grams(l.netMg)}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs">
+                {l.newItem && <button type="button" className="underline" onClick={() => setTyping(l)}>Change details</button>}
+                <LinePhoto line={l} offline={local} onChange={photo => setCart(c => c.map(x => (x.productId === l.productId ? { ...x, photo } : x)))} />
+              </div>
+              {l.newItem && !!l.huids?.length && <div className="num mt-1 text-xs text-muted">HUID {l.huids.join(', ')}</div>}
+            </div>
           </div>
           <div className="mt-2 space-y-2">
             <select
@@ -324,7 +344,7 @@ export function PosPage() {
               />
             </label>
             <div className="flex justify-between text-xs text-muted"><span>Making charge for this item</span><Money paise={lineMaking(l.productId)} /></div>
-            <HuidPicker productId={l.productId} qty={l.qty} required={!!l.huidRequired} value={l.huids ?? []} offline={local} branchId={branch._id} onChange={huids => setCart(c => c.map(x => (x.productId === l.productId ? { ...x, huids } : x)))} />
+            {!l.newItem && <HuidPicker productId={l.productId} qty={l.qty} required={!!l.huidRequired} value={l.huids ?? []} offline={local} branchId={branch._id} onChange={huids => setCart(c => c.map(x => (x.productId === l.productId ? { ...x, huids } : x)))} />}
           </div>
         </td>
                     <td className="py-3">
@@ -411,6 +431,8 @@ export function PosPage() {
               })}
               {canEditRate && <p className="mt-2 text-xs text-muted">Type a rate only to change it for this bill. Leave blank to use the shop rate. The rate used is saved with the bill.</p>}
             </div>)}
+          {cart.some(l => l.photo ?? l.image) && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={printPhotos} onChange={e => choosePhotos(e.target.checked)} />
+            <span>Print the photos on the invoice<span className="block text-xs text-muted">On A4 and A5, not on the 80 mm roll.</span></span></label>}
           <label className="mt-3 block text-sm">
             <span className="mb-1 block font-medium">Fixed discount (₹)</span>
             <input
@@ -464,6 +486,8 @@ export function PosPage() {
         </section>
       </div>
 
+      {typing && <NewItemDialog line={typing === 'new' ? undefined : typing} offline={local} onSave={putTyped} onClose={() => setTyping(null)} />}
+
       {done && (
         <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Bill saved">
           <div className="w-full max-w-sm rounded-lg border border-gold bg-paper p-6 text-center">
@@ -488,3 +512,16 @@ export function PosPage() {
 const Row = ({ k, v }: { k: string; v: number | null }) => (
   <div className="flex justify-between"><dt className="text-muted">{k}</dt><dd><Money paise={v} /></dd></div>
 );
+
+/** A photo of the piece that is being sold, taken now. It is kept with this bill only; the product keeps its own photos. */
+function LinePhoto({ line, offline, onChange }: { line: CartLine; offline: boolean; onChange: (photo?: string) => void }) {
+  const up = useMutation({ mutationFn: uploadPhoto, onSuccess: onChange });
+  if (offline) return null;
+  return (
+    <>
+      <label className="cursor-pointer underline">{up.isPending ? 'Uploading…' : line.photo ?? line.image ? 'New photo' : 'Add photo'}
+        <input type="file" accept="image/*" aria-label={`Photo of ${line.name}`} disabled={up.isPending} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) up.mutate(f); e.target.value = ''; }} /></label>
+      {line.photo && <button type="button" className="underline" onClick={() => onChange(undefined)}>{line.image ? 'Use the old photo' : 'Remove photo'}</button>}
+      {up.error && <span className="text-danger" role="alert">{(up.error as Error).message}</span>}
+    </>);
+}

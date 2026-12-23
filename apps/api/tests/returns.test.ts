@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { Types } from 'mongoose';
 import { BillLine, calculate, priceReturn, suggestSettlement } from '@ajay/shared';
-import { computeHash } from '../src/modules/pos/pos.service';
+import { computeHash } from '../src/modules/pos/bill-hash';
 import { buildGstSummary, buildHsnSummary } from '../src/modules/books/books-calc';
 import { buildInvoiceDoc } from '../src/modules/print/docs';
 import { makeTill } from './helpers/till';

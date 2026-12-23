@@ -11,7 +11,10 @@ export class Invoice {
   @Prop({ enum: ['GST', 'NON_GST'], default: 'GST', index: true }) taxMode: 'GST' | 'NON_GST'; // tax invoice vs bill of supply
   @Prop({ default: false }) locked: boolean;
   @Prop({ type: Types.ObjectId, index: true }) customerId?: Types.ObjectId;
-  /** Priced lines (qty-multiplied paise): productId,name,sku,hsn,metal,purityPct,grossMg,netMg,qty,metalValue,stoneValue,making */
+  /**
+   * Priced lines (qty-multiplied paise): productId,name,sku,hsn,metal,purityPct,grossMg,netMg,qty,metalValue,stoneValue,making,
+   * photo (address of the picture taken for this bill, or the product's main photo at that time), newItem (what was typed for an item that was not in the system)
+   */
   @Prop({ type: [Object], default: [] }) lines: any[];
   /** Rate actually applied per grade, frozen with the bill: { GOLD_22K: { rateId, ratePerGramPaise, source: GLOBAL|BRANCH|MANUAL, baseRatePerGramPaise?, overriddenBy? } } */
   @Prop({ type: Object, default: {} }) rates: Record<string, { rateId: string; ratePerGramPaise: number; source?: 'GLOBAL' | 'BRANCH' | 'MANUAL'; baseRatePerGramPaise?: number; overriddenBy?: string }>;
@@ -39,6 +42,7 @@ export class Invoice {
   @Prop({ default: 0 }) duePaise: number;       // left unpaid on this bill (sale on credit)
   @Prop({ type: Types.ObjectId }) dairyLedgerId?: Types.ObjectId;               // Phase 5
   @Prop() remarks?: string;
+  @Prop() printPhotos?: boolean;                     // false: this bill is printed without photos
   @Prop() clientUuid?: string;                       // offline idempotency (Phase 10)
   @Prop({ type: Types.ObjectId }) creditNoteOf?: Types.ObjectId;
   /** Credit notes: 1 for the first return of a bill, 2 for the second… Missing on credit notes made before items could be returned one by one. */

@@ -10,7 +10,7 @@ describe('photos of an item', () => {
   });
   beforeEach(() => {
     item = { images: ['a', 'b', 'c'].map(url), save: async () => item };
-    svc = new ProductsService({ findById: () => item } as any, {} as any, {} as any, {} as any);
+    svc = new ProductsService({ findById: () => item } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
     svc.findOne = async () => item;
   });
 

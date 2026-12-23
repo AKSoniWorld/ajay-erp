@@ -18,6 +18,7 @@ export interface OfflineSaleInput {
   payablePaise: number;
   offlineAt: string;
   provisionalNo: string;
+  printPhotos?: boolean;
 }
 
 export function buildOfflineSalePayload(i: OfflineSaleInput): Record<string, unknown> {
@@ -35,6 +36,7 @@ export function buildOfflineSalePayload(i: OfflineSaleInput): Record<string, unk
     clientTotals: { finalPayable: i.payablePaise },
     offlineAt: i.offlineAt,
     provisionalNo: i.provisionalNo,
+    ...(i.printPhotos === false && { printPhotos: false }),
   };
 }
 

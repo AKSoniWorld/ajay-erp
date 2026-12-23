@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { HuidModule } from '../huid/huid.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { CategoriesController } from './categories.controller';
 import { CategoriesService } from './categories.service';
@@ -17,7 +18,7 @@ import { UploadsController } from './uploads.controller';
       { name: Product.name, schema: ProductSchema },
       { name: Counter.name, schema: CounterSchema },
     ]),
-    InventoryModule,
+    InventoryModule, HuidModule,
   ],
   controllers: [CategoriesController, ProductsController, UploadsController],
   providers: [CategoriesService, ProductsService],

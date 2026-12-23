@@ -19,6 +19,12 @@ Price on the device from cached `products` + `rates` using the same rules as the
     "advancePaise": 0, "taxMode": "GST" | "NON_GST", "rateOverrides": { "GOLD_22K": 700000 } (owner/admin), "payments": [{ "mode": "CASH" | "UPI" | "CARD" | "BANK", "amountPaise": 0, "ref": "cheque or transfer number" (optional) }], "allowDue": false,
     "clientTotals": { "finalPayable": 7725000 }, "offlineAt": "<ISO time of the sale>", "provisionalNo": "OFF-D1-12", "remarks": "…" } }
 ```
+A line can also carry `huids`, `makingType` with `makingValue`, and:
+- `photo`: address of a picture that was sent to `POST /uploads` before (needs a connection). Without it the server puts the main photo of the product on the bill. `printPhotos: false` on the bill switches the photos off.
+- `newItem`: an item that is not in the system: `{ "name", "metal": "GOLD"|"SILVER"|"DIAMOND", "karat" | "purityPct", "grossMg", "netMg"?, "stoneValuePaise"?, "hsn"? }`, with `makingType` and `makingValue` on the line. `productId` is then a **new** 24-character hex id made by the device (`newRecordId`), and the server saves the piece under it when the bill is finished. The rules are in `packages/shared/src/new-item.ts` (`newItemProblem`, `productOfNewItem`), used by the server and the till.
+
+A product may have **no `subcategoryId`**.
+
 `taxMode` is what the customer was billed with; without it the branch's setting applies, and `GST` is refused for an unregistered branch. Also queued: `{ "type": "DAIRY_PAYMENT", "payload": { "schemeId", "amountPaise", "mode", "ref" } }`.
 
 ## Push (online)
@@ -56,10 +62,13 @@ Status pill: Online · Offline · Syncing n · Review n · Failed n (retry butto
 - A queued `DAIRY_PAYMENT` uses its `clientUuid` as the `requestId`.
 
 ## The Android phone app
-The Android app (repo `ajay-jewellers-android-app`, version 3.6 and later) is a second client of this protocol, next to the web till.
+The Android app (repo `ajay-jewellers-android-app`, version 3.7 and later) is a second client of this protocol, next to the web till.
 - **Pull**: `products`, `categories`, `customers`, and the branch's own `rates` and `stock` (`branchId`), every minute while it is open. It does not pull `dairy`.
 - **Selling with a connection**: `POST /pos/invoices` with a `clientUuid`, then `/finalize`, so stock is checked. If the answer is lost at any point, the same bill is pushed later as a `SALE` with the **same `clientUuid`**; `createDraft` then finds the existing invoice, so it is never recorded twice.
 - **Pricing without a connection**: `erp/Pricing.java` in the app is a copy of `packages/shared/src/pricing.ts`. **Change both together**, or bills made offline end up in *Needs review*.
+- **Items that are not in the system**: typed on the Sell screen and sent as `newItem`, with and without a connection. `erp/NewItem.java` follows `packages/shared/src/new-item.ts`; change both together.
+- **Photos**: a photo taken for a bill goes to `POST /uploads` at once (needs a connection), its address to the line's `photo`. `printPhotos: false` is sent when they are switched off.
+- **Items**: `POST /products` with `branchId`, `openingQty` and `huids` in one step; `POST /inventory/adjust` with `huids` for more pieces; `POST /huid` for pieces that are in stock already.
 - **Tax mode**: always sent, so a bill without GST can wait on the phone like any other.
 - **HUID**: chosen from `GET /huid?status=IN_STOCK&productId=…&branchId=…` while billing, sent as `huids` on the line. An item with `huidRequired` cannot be billed until its list has been loaded.
 - **Staff discount limit**: `staffDiscount` from `GET /branches`, checked on the phone with a copy of `staffDiscountAllowed`. The server checks again; a bill made offline above the limit is held for the owner.
@@ -68,4 +77,4 @@ The Android app (repo `ajay-jewellers-android-app`, version 3.6 and later) is a 
 - **UPI QR**: made on the phone from `upi` in `GET /branches` (`upi://pay?pa=…&am=…`), the same as `upiLink` in `packages/shared`.
 - **Rate reminder**: from `at` of each selling rate in `/sync/pull/rates`, the same rule as `ratesNotSetToday`. It never blocks a bill. `POST /rates/same-today` (admin) and `POST /rates/branch/:id/same-today` (owner) confirm the old rate.
 - **Held bills**: the phone sends a bill that is in *Needs review* again with every sync. The server only answers how it stands, and `APPLIED` or `RESOLVED` clears it from the phone.
-- **Not in the app**: dairy, advance, gold entitlement, metal account and loyalty points used on a bill, a rate or making charge typed for one bill, suppliers, purchases and transfers. Use the web app for those.
+- **Not in the app**: dairy, advance, gold entitlement, metal account and loyalty points used on a bill, a rate or making charge typed for one bill, suppliers, purchases and transfers. Loans are not in the app either. Use the web app for those.

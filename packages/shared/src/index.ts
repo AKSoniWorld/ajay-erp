@@ -32,11 +32,16 @@ export const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 export const PAN_REGEX = /^[A-Z]{5}\d{4}[A-Z]$/;
 export const GSTIN_REGEX = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 
+/** The address of a photo that was uploaded to the server. */
+export const PHOTO_URL = /^\/api\/v1\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/;
+
 /** Paper for bills and receipts. 80MM = the roll of a thermal receipt printer. */
 export const PAPERS = ['A4', 'A5', '80MM'] as const;
 export type Paper = (typeof PAPERS)[number];
 
+export * from './loan';
 export * from './money-in';
+export * from './new-item';
 export * from './pricing';
 export * from './returns';
 export * from './offline';

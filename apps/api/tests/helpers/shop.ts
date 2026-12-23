@@ -34,10 +34,9 @@ export async function makeShop() {
   const numbering: any = { next: async (_b: string, code: string) => { const c = await db.counters.findOneAndUpdate({ _id: code }, { $inc: { seq: 1 } }, { upsert: true }); return `RNC1-${code}-${c.seq}`; } };
   const rates: any = { currentByKind: async () => ({ GOLD_24K: { ratePerGramPaise: 1_000_000 }, SILVER: { ratePerGramPaise: 10_000 } }), latest: async () => ({ _id: id(), ratePerGramPaise: 900_000, source: 'GLOBAL', at: new Date() }) };
   const none: any = new Fake(), dayBook: any = { register: () => undefined }, categories: any = { assertPair: async () => undefined };
-  const inventory = new S.InventoryService(db.stock, db.stockMoves, db.products, conn, branches), raw = new S.RawInventoryService(db.raw, db.rawMoves, conn, branches), products = new S.ProductsService(db.products, db.counters, categories, conn);
+  const huid = new S.HuidService(db.huids, db.products, db.stock, conn), inventory = new S.InventoryService(db.stock, db.stockMoves, db.products, conn, branches, huid), raw = new S.RawInventoryService(db.raw, db.rawMoves, conn, branches), products = new S.ProductsService(db.products, db.counters, categories, conn, inventory, huid);
   const suppliers = new S.SuppliersService(db.suppliers, db.supplierLedger, db.purchases, conn, numbering, branches, rates, raw), bulk = new S.BulkService(db.lots, db.lotMoves, db.products, db.categories, conn, inventory, products, numbering, branches);
   (db.stock as any).aggregate = () => ({ session: async () => [{ qty: db.stock.docs.reduce((n, x) => n + Math.max(0, x.qty), 0) }] });       // pieces held in all branches
-  const huid = new S.HuidService(db.huids, db.products, db.stock, conn);
   const dairy = new S.DairyService(db.schemes, db.dairyPayments, db.dairyLedger, db.counters, none, none, conn, branches, customers); dairy.cashToday = async () => 0;
   const accounts = new S.AccountsService(db.accounts, db.ledger, none, none, db.counters, conn, branches, customers, dairy);
   const services = {
@@ -93,6 +92,7 @@ export const ENTRIES: Record<string, { body: (i: Shop['ids']) => any; other: obj
   'stock correction': { body: i => ({ productId: i.PROD, branchId: i.A, qty: -1, type: 'ADJUST', note: 'damaged' }), other: { qty: -2 }, save: (s, b) => s.services.inventory.adjust(b, s.user.id) },
   'opening stock': { body: i => ({ productId: i.PROD, branchId: i.B, qty: 5, type: 'OPENING' }), other: { qty: 6 }, save: (s, b) => s.services.inventory.adjust(b, s.user.id) },
   'stock transfer': { body: i => ({ fromBranchId: i.A, toBranchId: i.B, items: [{ productId: i.PROD, qty: 2 }] }), other: { note: 'x' }, save: (s, b) => s.services.transfers.create(b, s.user) },
+  'new product with stock': { body: i => ({ name: 'Ring', categoryId: i.CAT, metal: 'GOLD', karat: 22, grossMg: 4_000, branchId: i.A, openingQty: 2 }), other: { openingQty: 3 }, save: (s, b) => s.services.products.add(b, s.user.id) },
   'new product': { body: i => ({ name: 'Ring', categoryId: i.CAT, subcategoryId: i.SUB, metal: 'GOLD', karat: 22, grossMg: 4_000 }), other: { name: 'Rings' }, save: (s, b) => s.services.products.add(b, s.user.id) },
   'loose stones': { body: i => ({ branchId: i.A, shape: 'ROUND', caratHundredths: 25, costPaise: 4_000_000, pricePaise: 5_500_000, copies: 3 }), other: { copies: 2 }, save: (s, b) => s.services.diamond.createStones(b, s.user) },
   'combined stock correction': { body: () => ({ pieces: -1, netMg: -5_000, reason: 'recount' }), other: { pieces: -2 }, save: (s, b) => s.services.bulk.adjust(s.ids.LOT, b, s.user) },

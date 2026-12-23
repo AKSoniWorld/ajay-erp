@@ -24,7 +24,7 @@ async function stockQty(branchId: string) {
   return m;
 }
 const asItem = (p: any, qty: number): SearchItem => ({ _id: p._id, name: p.name, sku: p.sku, metal: p.metal, karat: p.karat, purityPct: p.purityPct, grossMg: p.grossMg, netMg: p.netMg, qty,
-  makingType: p.makingType, makingValue: p.makingValue, huidRequired: p.huidRequired });
+  makingType: p.makingType, makingValue: p.makingValue, huidRequired: p.huidRequired, images: p.images });
 
 export async function localSearch(branchId: string, q: string): Promise<SearchItem[]> {
   const needle = q.trim().toLowerCase(), stock = await stockQty(branchId);

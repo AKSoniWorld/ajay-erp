@@ -9,7 +9,7 @@ import { Huid } from './huid.schema';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
 export const normHuid = (h: string) => h.trim().toUpperCase();
-interface BillLine { sku: string; productId: any; qty: number; huidRequired?: boolean; huids?: string[] }
+interface BillLine { sku: string; name?: string; productId: any; qty: number; huidRequired?: boolean; huids?: string[]; newItem?: unknown }
 
 /**
  * HUID (hallmark unique id) register.
@@ -32,38 +32,41 @@ export class HuidService {
 
   async register(dto: RegisterHuidDto, user: AuthUser) {
     this.assertBranch(user, dto.branchId);
+    return this.conn.transaction(session => this.registerIn(dto, user.id, session));
+  }
+
+  /** The same inside another transaction, such as a new product. The caller has checked that the user may use this branch. */
+  async registerIn(dto: RegisterHuidDto, userId: string, session: ClientSession) {
     const list = dto.huids.map(normHuid);
     if (new Set(list).size !== list.length) throw new BadRequestException('The same HUID is listed twice');
-    return this.conn.transaction(async session => {
-      const p = await this.products.findById(dto.productId).session(session).lean();
-      if (!p) throw new NotFoundException('Product not found');
-      if (p.metal === 'DIAMOND') throw new BadRequestException('HUID applies to gold and silver items');
-      // a HUID of this item that is still recorded at another branch: the piece is here now, so its HUID comes here too
-      const have = await this.model.find({ huid: { $in: list } }).session(session).lean();
-      const elsewhere = have.filter(h => String(h.productId) === String(p._id) && h.status === 'IN_STOCK' && String(h.branchId) !== dto.branchId);
-      const taken = have.filter(h => !elsewhere.includes(h));
-      if (taken.length) throw new ConflictException(`Already registered: ${taken.map(h => h.huid).join(', ')}`);
-      if (elsewhere.length) await this.takeOver(p, elsewhere, dto.branchId, user, session);
-      const fresh = list.filter(h => !elsewhere.some(e => e.huid === h));
-      if (!fresh.length) return elsewhere;
-      // never more HUIDs than pieces held: otherwise a HUID could be sold for a piece that does not exist
-      const held = (await this.stock.aggregate([{ $match: { productId: p._id, qty: { $gt: 0 } } }, { $group: { _id: null, qty: { $sum: '$qty' } } }]).session(session))[0]?.qty ?? 0;
-      const inStock = await this.model.countDocuments({ productId: p._id, status: 'IN_STOCK' }).session(session);
-      if (inStock + fresh.length > held) throw new BadRequestException(`${p.sku}: ${held} piece(s) in stock, ${inStock} already have a HUID — cannot add ${fresh.length} more`);
-      const now = new Date();
-      const docs = await this.model.create(fresh.map(h => ({ huid: h, productId: p._id, branchId: oid(dto.branchId), status: 'IN_STOCK', createdBy: oid(user.id), events: [{ type: 'REGISTERED', at: now, by: user.id }] })), { session, ordered: true });
-      return docs;
-    });
+    const p = await this.products.findById(dto.productId).session(session).lean();
+    if (!p) throw new NotFoundException('Product not found');
+    if (p.metal === 'DIAMOND') throw new BadRequestException('HUID applies to gold and silver items');
+    // a HUID of this item that is still recorded at another branch: the piece is here now, so its HUID comes here too
+    const have = await this.model.find({ huid: { $in: list } }).session(session).lean();
+    const elsewhere = have.filter(h => String(h.productId) === String(p._id) && h.status === 'IN_STOCK' && String(h.branchId) !== dto.branchId);
+    const taken = have.filter(h => !elsewhere.includes(h));
+    if (taken.length) throw new ConflictException(`Already registered: ${taken.map(h => h.huid).join(', ')}`);
+    if (elsewhere.length) await this.takeOver(p, elsewhere, dto.branchId, userId, session);
+    const fresh = list.filter(h => !elsewhere.some(e => e.huid === h));
+    if (!fresh.length) return elsewhere;
+    // never more HUIDs than pieces held: otherwise a HUID could be sold for a piece that does not exist
+    const held = (await this.stock.aggregate([{ $match: { productId: p._id, qty: { $gt: 0 } } }, { $group: { _id: null, qty: { $sum: '$qty' } } }]).session(session))[0]?.qty ?? 0;
+    const inStock = await this.model.countDocuments({ productId: p._id, status: 'IN_STOCK' }).session(session);
+    if (inStock + fresh.length > held) throw new BadRequestException(`${p.sku}: ${held} piece(s) in stock, ${inStock} already have a HUID — cannot add ${fresh.length} more`);
+    const now = new Date();
+    const docs = await this.model.create(fresh.map(h => ({ huid: h, productId: p._id, branchId: oid(dto.branchId), status: 'IN_STOCK', createdBy: oid(userId), events: [{ type: 'REGISTERED', at: now, by: userId }] })), { session, ordered: true });
+    return docs;
   }
 
   /** Pieces that reached this branch before HUIDs moved with transfers: only as many as this branch holds without a HUID. */
-  private async takeOver(p: any, rows: any[], branchId: string, user: AuthUser, session: ClientSession) {
+  private async takeOver(p: any, rows: any[], branchId: string, userId: string, session: ClientSession) {
     const held = (await this.stock.findOne({ productId: p._id, branchId: oid(branchId) }).session(session).lean())?.qty ?? 0;
     const here = await this.model.countDocuments({ productId: p._id, branchId: oid(branchId), status: 'IN_STOCK' }).session(session);
     if (here + rows.length > held)
       throw new BadRequestException(`${rows.map(r => r.huid).join(', ')}: recorded at another branch, and this branch has ${held} piece(s) of ${p.sku} with ${here} HUID(s). Transfer the piece here first.`);
     for (const r of rows)
-      await this.model.updateOne({ _id: r._id }, { $set: { branchId: oid(branchId) }, $push: { events: { type: 'MOVED_HERE', at: new Date(), by: user.id } } }, { session });
+      await this.model.updateOne({ _id: r._id }, { $set: { branchId: oid(branchId) }, $push: { events: { type: 'MOVED_HERE', at: new Date(), by: userId } } }, { session });
   }
 
   // ---------- used by branch transfers ----------
@@ -134,6 +137,10 @@ export class HuidService {
       if (given.length > l.qty) throw new BadRequestException(`${l.sku}: more HUIDs than pieces`);
       if (!given.length) continue;
       const found = await this.model.find({ huid: { $in: given } }).session(session ?? null).lean();
+      if (l.newItem) {                                 // not in the system yet: its HUIDs are recorded when the bill is finished
+        if (found.length) throw new BadRequestException(`HUID ${found[0].huid} is already in the system. Search for that item instead of typing it in.`);
+        continue;
+      }
       for (const h of given) {
         const x = found.find(f => f.huid === h);
         if (!x) throw new BadRequestException(`HUID ${h} is not registered`);

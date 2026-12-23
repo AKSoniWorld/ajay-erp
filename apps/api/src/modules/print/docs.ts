@@ -98,6 +98,7 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
   if (view.amountReceived) totals.push(row('Amount received', m(view.amountReceived)));
   if (view.balanceDue) totals.push(row('Balance due', m(view.balanceDue), { bold: true }));
 
+  const beside = (image: string | undefined, text: any) => (image ? { columns: [{ width: small ? 34 : 48, image, fit: small ? [32, 32] : [46, 46] }, { width: '*', ...text }], columnGap: 3 } : text);
   // item table: the legally needed columns (#, description, HSN, amount) always; the others as the template says
   const R = (text: string) => ({ text, alignment: 'right' });
   type Col = { head: any; w: number | string; cell: (i: any, n: number) => any };
@@ -105,7 +106,7 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
   const net: Col = { head: th(small ? 'Net' : 'Net g', 'right'), w: small ? 28 : 40, cell: i => R(grams(i.netWeightMg)) };
   const cols: Col[] = [
     { head: th('#'), w: small ? 10 : 16, cell: (_i, n) => String(n + 1) },
-    { head: th('Description'), w: '*', cell: i => ({ stack: [{ text: i.name, bold: true }, ...(T.columns.sku ? [{ text: i.sku, style: 'small' }] : []), ...(T.columns.makingNote && makingNote(i) ? [{ text: makingNote(i), style: 'small' }] : []),
+    { head: th('Description'), w: '*', cell: i => beside(i.image, { stack: [{ text: i.name, bold: true }, ...(T.columns.sku ? [{ text: i.sku, style: 'small' }] : []), ...(T.columns.makingNote && makingNote(i) ? [{ text: makingNote(i), style: 'small' }] : []),
       ...(i.diamond?.summary ? [{ text: `Stones: ${i.diamond.summary}`, style: 'small' }] : []),
       ...(i.huids?.length ? [{ text: `HUID: ${i.huids.join(', ')}`, style: 'small', bold: true }] : [])] }) },
     { head: th('HSN'), w: small ? 26 : 36, cell: i => i.hsn ?? '' },
@@ -199,20 +200,25 @@ export interface ReceiptData {
   branch: { name: string; address?: string; gstin?: string; receiptPaper?: Paper };
   customer: { name: string; mobile?: string };
   rows: [string, string][]; amountPaise: number; amountLabel?: string;
+  partyLabel?: string;                                       // 'Received from' unless something else is said
+  images?: string[];                                         // pictures of pledged jewellery; not on the thermal roll
+  note?: string;
 }
 
 /** Receipt (dairy collection, advance, due payment): A5 (half of A4) by default, A4 on request. Amounts only. */
 export function buildReceiptDoc(r: ReceiptData, o: DocOpts) {
-  const paper = o.paper === 'A4' ? 'A4' : 'A5', W = paper === 'A4' ? 539 : 364;
+  const paper = o.paper === 'A4' ? 'A4' : 'A5', W = paper === 'A4' ? 539 : 364, who = `${r.partyLabel ?? 'Received from'}: ${r.customer.name}${r.customer.mobile ? ` (${r.customer.mobile})` : ''}`;
   if (o.paper === '80MM') {
     const line = { canvas: [{ type: 'line', x1: 0, y1: 2, x2: ROLL.text, y2: 2, lineWidth: 0.7, dash: { length: 2 } }], margin: [0, 2, 0, 4] }, C = (text: string, extra: object = {}) => ({ text, alignment: 'center', ...extra });
     return { ...rollPage(o), info: { title: `${r.title} ${r.receiptNo}` }, content: [
       C(r.branch.name, { bold: true, fontSize: 12 }), ...(r.branch.address ? [C(r.branch.address)] : []), ...(r.branch.gstin ? [C(`GSTIN: ${r.branch.gstin}`)] : []), C(r.title, { bold: true, fontSize: 10, margin: [0, 4, 0, 0] }), line,
-      { text: `Receipt no: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}` }, { text: `Received from: ${r.customer.name}${r.customer.mobile ? ` (${r.customer.mobile})` : ''}` }, line,
+      { text: `Receipt no: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}` }, { text: who }, line,
       { table: { widths: ['*', 'auto'], body: r.rows.map(([k, v]) => [k, { text: v, alignment: 'right' }]) }, layout: 'noBorders' }, line,
-      { text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 10 }, { text: amountInWords(r.amountPaise) },
+      { text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 10 }, { text: amountInWords(r.amountPaise) }, ...(r.note ? [{ text: r.note, margin: [0, 4, 0, 0] }] : []),
       { text: `For ${r.branch.name}`, alignment: 'right', bold: true, margin: [0, 8, 0, 0] }, { text: 'Authorised signatory', alignment: 'right', margin: [0, 16, 0, 0] } ] };
   }
+  const perRow = paper === 'A4' ? 5 : 4, size = Math.floor((W - (perRow - 1) * 6) / perRow), shown = r.images ?? [], pictures: any[] = [];
+  for (let n = 0; n < shown.length; n += perRow) pictures.push({ unbreakable: true, margin: [0, 8, 0, 0], stack: [{ columns: shown.slice(n, n + perRow).map(image => ({ width: size, image, fit: [size, size] })), columnGap: 6 }] });
   return {
     pageSize: paper, pageMargins: [28, 28, 28, 28], defaultStyle: { font: o.font, fontSize: paper === 'A4' ? 11 : 10 }, styles,
     info: { title: `${r.title} ${r.receiptNo}` },
@@ -222,10 +228,12 @@ export function buildReceiptDoc(r: ReceiptData, o: DocOpts) {
       { canvas: [{ type: 'line', x1: 0, y1: 4, x2: W, y2: 4, lineWidth: 0.7 }], margin: [0, 2, 0, 8] },
       { text: r.title, style: 'title', margin: [0, 0, 0, 6] },
       { columns: [{ text: `Receipt no: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}`, alignment: 'right' }], margin: [0, 0, 0, 6] },
-      { text: `Received from: ${r.customer.name}${r.customer.mobile ? ` (${r.customer.mobile})` : ''}`, margin: [0, 0, 0, 8] },
+      { text: who, margin: [0, 0, 0, 8] },
       { table: { widths: ['*', 'auto'], body: r.rows.map(([k, v]) => [k, { text: v, alignment: 'right' }]) }, layout: 'lightHorizontalLines' },
       { text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 12, margin: [0, 10, 0, 2] },
       { text: amountInWords(r.amountPaise), style: 'small' },
+      ...(r.note ? [{ text: r.note, style: 'small', margin: [0, 4, 0, 0] }] : []),
+      ...pictures,
       { text: `For ${r.branch.name}`, alignment: 'right', bold: true, margin: [0, 28, 0, 0] },
       { text: 'Authorised signatory', alignment: 'right', style: 'small' },
     ],

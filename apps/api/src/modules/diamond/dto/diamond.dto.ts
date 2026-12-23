@@ -28,7 +28,7 @@ export class BuildJewelleryDto {
   @IsMongoId() branchId: string;
   @IsString() @MinLength(2) @MaxLength(80) name: string;
   @IsMongoId() categoryId: string;
-  @IsMongoId() subcategoryId: string;
+  @IsOptional() @IsMongoId() subcategoryId?: string;
   @IsIn(['GOLD', 'SILVER']) metal: 'GOLD' | 'SILVER';
   @IsOptional() @IsIn([24, 22, 18]) karat?: 24 | 22 | 18;
   @IsOptional() @Min(1) @Max(100) purityPct?: number;

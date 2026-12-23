@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import { appendOnly } from '../../common/utils/append-only';
 import { PAY_MODES, PayMode } from '@ajay/shared';
 
-export interface PledgedItem { description: string; metal: 'GOLD' | 'SILVER'; karat?: number; purityPct: number; grossMg: number; netMg: number; valuePaise: number }
+export interface PledgedItem { description: string; metal: 'GOLD' | 'SILVER'; karat?: number; purityPct: number; grossMg: number; netMg: number; valuePaise: number; photos?: string[] }
 
 /**
  * A loan against pledged jewellery. The shop lends money; the customer's items are held until the loan is repaid.

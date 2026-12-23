@@ -36,6 +36,7 @@ export class OfflineSaleDto extends QuoteDto {
   @IsOptional() @IsBoolean() allowDue?: boolean;
   @ValidateNested() @Type(() => ClientTotalsDto) clientTotals: ClientTotalsDto;   // what the customer was charged on the device
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
+  @IsOptional() @IsBoolean() printPhotos?: boolean;
 }
 export class OfflineDairyDto {
   @IsMongoId() schemeId: string;

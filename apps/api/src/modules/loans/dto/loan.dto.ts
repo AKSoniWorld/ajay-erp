@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
-import { PAY_MODES, PayMode } from '@ajay/shared';
+import { PAY_MODES, PHOTO_URL, PayMode } from '@ajay/shared';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export class PledgedItemDto {
@@ -12,6 +12,7 @@ export class PledgedItemDto {
   @IsInt() @Min(1) grossMg: number;
   @IsInt() @Min(1) netMg: number;
   @IsInt() @Min(100) valuePaise: number;                      // appraised value of this item
+  @IsOptional() @IsArray() @ArrayMaxSize(5) @Matches(PHOTO_URL, { each: true, message: 'Unknown photo address' }) photos?: string[];
 }
 export class CreateLoanDto {
   @IsMongoId() customerId: string;

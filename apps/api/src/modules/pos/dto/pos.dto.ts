@@ -1,13 +1,13 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDate, IsIn, IsInt, IsMongoId, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDate, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min,
   MinLength, Validate, ValidateNested, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments,
 } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
 import { DairyUseDto } from '../../dairy/dto/dairy.dto';
 import { GoldUseDto } from '../../gold/dto/gold.dto';
 import { ExchangeItemDto } from '../../exchange/dto/exchange.dto';
-import { PAY_MODES, PayMode } from '@ajay/shared';
+import { PAY_MODES, PHOTO_URL, PayMode } from '@ajay/shared';
 
 @ValidatorConstraint({ name: 'makingChargePair', async: false })
 class MakingChargePairConstraint implements ValidatorConstraintInterface {
@@ -21,8 +21,24 @@ class MakingChargePairConstraint implements ValidatorConstraintInterface {
   }
 }
 
+/** Basic details of an item that is sold although it is not in the system. */
+export class NewItemDto {
+  @IsString() @MinLength(2) @MaxLength(80) name: string;
+  @IsIn(['GOLD', 'SILVER', 'DIAMOND']) metal: 'GOLD' | 'SILVER' | 'DIAMOND';
+  @IsOptional() @IsIn([24, 22, 18]) karat?: 24 | 22 | 18;                          // needed for gold
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(100) purityPct?: number;   // needed for silver and diamond
+  @IsInt() @Min(1) @Max(100_000_000) grossMg: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000_000) netMg?: number;                 // the same as gross when left out
+  @IsOptional() @IsInt() @Min(0) @Max(100_000_000_000) stoneValuePaise?: number;
+  @IsOptional() @Matches(/^\d{4,8}$/) hsn?: string;
+}
+
 export class LineDto {
+  /** For an item that is not in the system: a new id made by the till, together with `newItem`. */
   @IsMongoId() productId: string;
+  @IsOptional() @ValidateNested() @Type(() => NewItemDto) newItem?: NewItemDto;
+  /** A photo of this piece, uploaded for this bill. Without it the product's main photo is used. */
+  @IsOptional() @Matches(PHOTO_URL, { message: 'Unknown photo address' }) photo?: string;
   @IsOptional() @IsInt() @Min(1) @Max(100) qty?: number;
   /** HUIDs of the pieces sold (one per piece). Required for items marked "HUID required". */
   @IsOptional() @IsArray() @ArrayMaxSize(100) @Matches(/^[A-Za-z0-9]{6}$/, { each: true, message: 'Each HUID must be 6 letters/digits' }) huids?: string[];
@@ -66,6 +82,8 @@ export class CreateDraftDto extends QuoteDto {
   @IsOptional() @IsMongoId() customerId?: string;
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
   @IsOptional() @IsUUID() clientUuid?: string;
+  /** Photos of the jewellery on the printed bill. Yes, unless it is switched off for this bill. */
+  @IsOptional() @IsBoolean() printPhotos?: boolean;
 }
 
 export class UpdateDraftDto {
@@ -84,6 +102,7 @@ export class UpdateDraftDto {
   @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) discountPaise?: number;
   @IsOptional() @IsIn(['GST', 'NON_GST']) taxMode?: 'GST' | 'NON_GST';
   @IsOptional() @ValidateNested() @Type(() => RateOverrideDto) rateOverrides?: RateOverrideDto;   // {} clears a manual rate
+  @IsOptional() @IsBoolean() printPhotos?: boolean;
 }
 
 export class PaymentDto {

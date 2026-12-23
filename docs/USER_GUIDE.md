@@ -9,6 +9,8 @@ Written for the people at the counter and in the office. Technical setup is in `
 
 ## Making a bill (New bill)
 1. **Find the piece**: scan the QR on the tag (handheld scanner, or the camera button on a phone/tablet), or type its name or SKU (`F2`). Items out of stock cannot be added.
+   - **Item not in the system:** press **+ Item not in the system**, type its name, metal, karat and weight (making, stone value, HUID and photo are optional) and press **Put on the bill**. *Change details* corrects it before the bill is finished. The system records the piece by itself.
+   - **Photos:** the photo of the product is on the line. **New photo** under the item takes another one for this bill only. Untick *Print the photos on the invoice* for a bill without photos.
 2. **Customer** (`F3`): search by name or mobile, or add a new one. A bill needs a customer.
 3. Change the quantity with − and +. The amount on each line and the totals update by themselves.
 4. **Old gold or silver** (`F4`): choose the metal, type gross and less weight (net is worked out), the purity, and you see the fine weight and the amount. The rate is the shop's; you cannot change it.
@@ -37,7 +39,7 @@ Open **Customers**. Each customer shows four tiles — advance, due, dairy, purc
 **Dairy** lists all schemes. Owner/Admin: **New scheme** — customer, start date, monthly amount, 6 / 11 / 12 months, normal or bonus. On a scheme page press **Collect instalment**, choose how many months (paying ahead is fine), take cash/UPI/card and print the receipt. The page shows paid, usable balance, missed months, and whether the bonus is pending, added or cancelled.
 
 ## Products and tags
-**Products**: add a piece (category, type, metal and karat, gross and net weight, making charge, stone value, photos, opening stock). It gets a SKU and a QR automatically. The first photo is the main one: press *Make main photo* on another photo to change that. Press **Print tag** (or tick several pieces and press **Print tags**). Use *Browser print* with any label printer that has a driver; *Direct USB* on Chrome/Edge for printers that take their own language. Always print a **test tag** first on a new printer.
+**Products**: add a piece (category, type, metal and karat, gross and net weight, making charge, stone value, photos). The subcategory is optional. **Opening stock** is 1 piece when you leave it empty. It gets a SKU and a QR automatically. Tick **This item has a HUID** and type the HUID numbers in the box below it. To add more pieces later, open the product and use **Add to stock** (with their HUIDs, if they have any). *Only items typed on a bill* shows the pieces that were sold without being in the system. The first photo is the main one: press *Make main photo* on another photo to change that. Press **Print tag** (or tick several pieces and press **Print tags**). Use *Browser print* with any label printer that has a driver; *Direct USB* on Chrome/Edge for printers that take their own language. Always print a **test tag** first on a new printer.
 
 ## Stock and transfers
 **Stock** shows what each branch holds. Items shown in red with a minus are oversold — count them and use **Correct count** (give a reason). **Add stock** records first stock; for goods bought from a supplier use **Purchases** instead.
@@ -45,6 +47,10 @@ Open **Customers**. Each customer shows four tiles — advance, due, dairy, purc
 
 ## Suppliers and purchases
 **Suppliers** shows what you owe or are owed in **cash**, **fine gold** and **fine silver**, separately. **New purchase**: supplier, branch, items (tick *Pay for the metal in fine weight* when the metal is to be paid in gold/silver, so only the making is cash; wastage is not calculated), GST, and any payment made now. On a supplier page: **Pay cash**, **Give metal**, **Rate cut** (turn cash owed into fine weight, or back, at the MARKET rate), and statements for each account.
+
+## Loans against jewellery
+**Loans → New loan** (Owner/Admin): choose the customer, type the amount, and the interest as % or as ₹ per month; the other one follows. The screen shows the interest until the due date and the total to pay by then. Enter each pledged item with its weight and value, and press **Add photo of the jewellery** to take pictures of it. Print the **pledge slip** for the customer.
+When the customer pays, enter the amount and press **Save payment**. A box opens with **Print the slip** and **Send to customer**. On a phone the slip opens in the share list (choose WhatsApp); on a computer it is downloaded and the chat opens, so attach the file there. For an older payment press **Slip** in the history of the loan.
 
 ## Reports
 **Reports**: pick a report, a date range (Today / Last 7 days / This month / Last month) and a branch; download **CSV** (opens in Excel) or **PDF**. GST invoices and bills of supply are kept apart. The Admin's **Business overview** shows sales by branch, stock, dairy, old metal on hand, and what is owed.

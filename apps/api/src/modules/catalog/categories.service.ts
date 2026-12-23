@@ -37,7 +37,19 @@ export class CategoriesService {
     }
   }
 
-  async assertPair(categoryId: string, subcategoryId: string) {
+  /** A category that is not offered anywhere; made when it is first needed. */
+  async hidden(name: string): Promise<string> {
+    const find = () => this.model.findOne({ name, parentId: null });
+    const c = (await find()) ?? (await this.model.create({ name, order: 999, parentId: null, active: false }).catch(async e => { const other = await find(); if (other) return other; throw e; }));
+    return String(c._id);
+  }
+
+  /** The subcategory is optional; when there is one it must belong to the category. */
+  async assertPair(categoryId: string, subcategoryId?: string | null) {
+    if (!subcategoryId) {
+      if (!(await this.model.exists({ _id: categoryId, parentId: null, active: true }))) throw new BadRequestException('Choose a category');
+      return;
+    }
     const ok = await this.model.exists({ _id: subcategoryId, parentId: new Types.ObjectId(categoryId), active: true });
     if (!ok) throw new BadRequestException('Subcategory does not belong to the given category');
   }

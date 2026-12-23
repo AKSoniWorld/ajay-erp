@@ -1,4 +1,4 @@
-import type { PayMode } from '@ajay/shared';
+import type { NewItem, PayMode } from '@ajay/shared';
 
 export interface SearchItem {
   _id: string; name: string; sku: string; metal: 'GOLD' | 'SILVER' | 'DIAMOND'; karat?: number; purityPct: number;
@@ -6,6 +6,7 @@ export interface SearchItem {
   makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
   makingValue?: number;
   huidRequired?: boolean;
+  images?: string[];
 }
 
 export interface CartLine {
@@ -15,6 +16,9 @@ export interface CartLine {
   makingValue?: number;
   huidRequired?: boolean;
   huids?: string[];
+  image?: string;                // the product's main photo
+  photo?: string;                // a photo taken for this bill; it takes the place of the main photo
+  newItem?: NewItem;             // not in the system: the details typed on this bill
 }
 
 export interface CustomerLite { _id: string; name: string; mobile: string; pan?: string; gstin?: string; isNew?: boolean }   // isNew = made while offline, created on the server when the bill syncs

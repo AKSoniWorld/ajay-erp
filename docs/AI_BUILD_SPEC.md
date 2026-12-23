@@ -100,7 +100,7 @@ Implement as `@Roles()` + `@RequirePermission('invoice.finalize')` with a permis
 - **Branch**: `code`(unique), `name`, `address`, `gstin`, `state`, `invoicePrefix`, `invoiceSeq`(int), `printer{tagSize:'40x25'|'50x25', connection:'usb'|'bluetooth'|'agent', deviceName}`, `active`.
 - **User**: `name`, `mobile`(unique), `passwordHash`, `role`, `branchIds[]`, `active`, `lastLoginAt`.
 - **Category / Subcategory**: `name`, `parentId?`, `order`. Index unique name per parent.
-- **Product**: `name`, `shortName`, `sku`(unique), `categoryId`, `subcategoryId`, `metal:'GOLD'|'SILVER'|'DIAMOND'`, `karat` (GOLD only: 22|18 — picks the rate), `purityPct` (informational), `stoneValuePaise`, `grossMg`, `netMg`, `makingType:'PER_GRAM'|'FLAT'|'PERCENT'`, `makingValue`, `images[]`, `qrPayload`, `hsn`('7113'), `active`. Index: text on name/sku.
+- **Product**: `name`, `shortName`, `sku`(unique), `categoryId`, `subcategoryId?`, `metal:'GOLD'|'SILVER'|'DIAMOND'`, `karat` (GOLD only: 22|18 — picks the rate), `purityPct` (informational), `stoneValuePaise`, `grossMg`, `netMg`, `makingType:'PER_GRAM'|'FLAT'|'PERCENT'`, `makingValue`, `images[]`, `qrPayload`, `hsn`('7113'), `active`. Index: text on name/sku.
 - **BranchStock**: `productId`, `branchId`, `qty`, unique(productId,branchId). Updated only by StockMovement service.
 - **StockMovement**: `productId`, `branchId`, `type:'PURCHASE'|'SALE'|'TRANSFER_OUT'|'TRANSFER_IN'|'ADJUST'|'RETURN'`, `qty`(+/-), `refType`, `refId`, `at`.
 - **Rate**: `metal`, `karat` (GOLD: 22|18; SILVER: none), `kind` SALE|EXCHANGE, `ratePerGramPaise` (per gram of that grade), `reason`, `setBy`. Current = latest per grade.

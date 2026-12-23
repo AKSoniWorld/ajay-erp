@@ -7,7 +7,7 @@ export class Product {
   @Prop({ required: true, trim: true }) shortName: string; // printed on tags
   @Prop({ required: true, unique: true, uppercase: true, trim: true }) sku: string;
   @Prop({ type: Types.ObjectId, required: true, index: true }) categoryId: Types.ObjectId;
-  @Prop({ type: Types.ObjectId, required: true, index: true }) subcategoryId: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, index: true }) subcategoryId?: Types.ObjectId;   // optional
   @Prop({ required: true, enum: ['GOLD', 'SILVER', 'DIAMOND'] }) metal: 'GOLD' | 'SILVER' | 'DIAMOND';
   @Prop({ type: Number, enum: [24, 22, 18] }) karat?: number; // GOLD only — selects the 22K / 18K rate
   @Prop({ required: true }) purityPct: number;      // informational (tags/invoice); NOT used in pricing
@@ -23,6 +23,7 @@ export class Product {
   @Prop({ trim: true }) description?: string;       // shown in the phone app
   @Prop({ required: true }) qrPayload: string;      // "AJ:<SKU>"
   @Prop({ default: true }) active: boolean;
+  @Prop() soldDirectly?: boolean;                   // was not in the system: its details were typed on a bill
   @Prop({ type: Types.ObjectId }) createdBy?: Types.ObjectId;
 }
 export type ProductDocument = HydratedDocument<Product>;

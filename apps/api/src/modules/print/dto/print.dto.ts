@@ -20,4 +20,5 @@ export class TagTestDto {
 export class PdfQueryDto {
   @IsOptional() @IsIn(['1', 'true']) download?: string;
   @IsOptional() @IsIn(PAPERS as unknown as string[]) size?: Paper;      // overrides the branch's default paper for this print
+  @IsOptional() @IsIn(['0', '1']) photos?: '0' | '1';                     // bills: with or without photos, whatever was chosen on the bill
 }

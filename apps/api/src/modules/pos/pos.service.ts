@@ -1,10 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { createHash } from 'crypto';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
-import { AuthUser, Paper, fullPricePaise, hasPermission, manualRateTooFar, priceReturn, returnableItems, settlementProblem, staffDiscountProblem, suggestSettlement } from '@ajay/shared';
+import { AuthUser, Paper, fullPricePaise, hasPermission, manualRateTooFar, priceReturn, productOfNewItem, returnableItems, settlementProblem, staffDiscountProblem, suggestSettlement } from '@ajay/shared';
 //import { CASH_LIMIT_PAISE } from '../../common/constants';
 import { canonicalJson } from '../../common/utils/canonical-json';
+import { photoForPdf } from '../../common/utils/images';
 import { formatINR } from '../../common/utils/money';
 import { saveOnce } from '../../common/utils/once';
 import { calculate, toCustomerInvoice } from '../../engines/pricing.engine';
@@ -34,6 +34,7 @@ import {
   CancelDto, CreateDraftDto, CreditNoteDto, FinalizeDto, InvoiceQueryDto, LineDto, QuoteDto, ReturnQuoteDto,
   SearchQueryDto, UpdateDraftDto,
 } from './dto/pos.dto';
+import { computeHash } from './bill-hash';
 import { Invoice } from './invoice.schema';
 
 const sum = (xs: { amountPaise: number }[]) => xs.reduce((s, x) => s + x.amountPaise, 0);
@@ -46,18 +47,13 @@ const negate = (t: Record<string, any>) => Object.fromEntries(Object.entries(t).
 const toExInputs = (xs: any[] = []): ExchangeInput[] => xs.map(e => ({
   metal: e.metal, grossMg: e.grossMg, lessMg: e.lessMg, purityPct: e.purityPct, remarks: e.remarks }));
 
-/** Tamper-evident hash over everything the invoice (and its internal exchange record) depends on. */
-export function computeHash(d: any): string {
-  return createHash('sha256').update(canonicalJson({
-    number: d.number, type: d.type, taxMode: d.taxMode ?? 'GST', branchId: d.branchId, customerId: d.customerId, lines: d.lines,
-    exchanges: d.exchanges ?? [], dairy: d.dairy ?? [], advancePaise: d.advancePaise ?? 0, duePaise: d.duePaise ?? 0, totals: d.totals, payments: d.payments, rates: d.rates ?? {},
-    creditNoteOf: d.creditNoteOf ?? null, finalizedAt: d.finalizedAt,
-    ...(d.gold?.length ? { gold: d.gold } : {}),
-    ...(d.loyalty?.points ? { loyalty: d.loyalty } : {}),
-    ...(d.metalAccount?.fineMg ? { metalAccount: d.metalAccount } : {}),   // only when gold was used, so seals of older invoices stay valid
-    ...(d.settlement ? { settlement: d.settlement } : {}),                 // only on credit notes made since items can be returned one by one
-  })).digest('hex');
-}
+/** A line of a saved draft, back in the form in which it was sent. */
+const toLineInput = (l: any): LineDto => ({
+  productId: String(l.productId), qty: l.qty, ...(l.huids?.length && { huids: l.huids }), ...(l.newItem && { newItem: l.newItem }), ...(l.photo && { photo: l.photo }),
+  ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }),
+});
+
+export { computeHash };
 
 /** Extra options used when an offline sale is synced: price with the rates of that moment, back-date, tolerate oversell. */
 export interface FinalizeOpts {
@@ -119,7 +115,12 @@ export class PosService implements OnModuleInit {
     const ids = items.map(i => i.productId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Duplicate product lines; increase qty instead');
     const prods = await this.products.find({ _id: { $in: ids } }).session(session ?? null).lean();
-    const byId = new Map(prods.map(p => [String(p._id), p]));
+    const byId = new Map<string, any>(prods.map(p => [String(p._id), p]));
+    for (const it of items) if (it.newItem) {              // not in the system: priced from the details typed on the bill
+      if (byId.has(it.productId)) throw new BadRequestException(`${it.newItem.name} is already in the system. Take it off the bill and add it again.`);
+      try { byId.set(it.productId, { ...productOfNewItem(it.productId, it.newItem, it), _id: new Types.ObjectId(it.productId) }); }
+      catch (e: any) { throw new BadRequestException(e.message); }
+    }
     // Branch rate (own override, else head office), then any rate typed in for this bill by an authorised user.
     const overrides = cleanOverrides(extra.rateOverrides);
     const rates = this.applyRateOverrides(await this.rates.currentSale(session, asOf, extra.branchId), overrides, extra.overriddenBy);
@@ -170,6 +171,7 @@ export class PosService implements OnModuleInit {
         grossMg: p.grossMg, netMg: p.netMg, qty,
         ...(p.huidRequired && { huidRequired: true }), ...(it.huids?.length && { huids: it.huids.map(h => h.trim().toUpperCase()) }),   // hallmark ids, one per piece
         makingType: pricingProduct.makingType, makingValue: pricingProduct.makingValue,   // method + value actually used (cashier's or the product's)
+        ...(it.newItem && { newItem: Object.fromEntries(Object.entries(it.newItem).filter(([, v]) => v !== undefined && v !== null)) }), ...(it.photo && { photo: it.photo }),
         ...(rateUsed && { ratePerGramPaise: rateUsed, rateSource: rates[key!].source }),   // the applied gold/silver rate, kept with the line
         ...priced,
       };
@@ -296,7 +298,7 @@ export class PosService implements OnModuleInit {
     return this.model.create({
       ...(opts.offline && { offline: true, provisionalNo: opts.offline.provisionalNo, deviceId: opts.offline.deviceId }),
       branchId: new Types.ObjectId(dto.branchId), customerId: dto.customerId && new Types.ObjectId(dto.customerId),
-      ...b, ...(Object.keys(b.rateOverrides).length && { rateOverrideBy: new Types.ObjectId(user.id) }), taxMode, remarks: dto.remarks, clientUuid: dto.clientUuid, createdBy: new Types.ObjectId(user.id),
+      ...b, ...(Object.keys(b.rateOverrides).length && { rateOverrideBy: new Types.ObjectId(user.id) }), taxMode, remarks: dto.remarks, ...(dto.printPhotos === false && { printPhotos: false }), clientUuid: dto.clientUuid, createdBy: new Types.ObjectId(user.id),
     } as any);
   }
 
@@ -307,17 +309,11 @@ export class PosService implements OnModuleInit {
     let push: Record<string, unknown> | undefined;
     if (dto.customerId) { await this.customers.findOne(dto.customerId); set.customerId = new Types.ObjectId(dto.customerId); }
     if (dto.remarks !== undefined) set.remarks = dto.remarks;
+    if (dto.printPhotos !== undefined) set.printPhotos = dto.printPhotos;
     const branchTaxMode = await this.taxModeFor(String(inv.branchId));
     if (dto.taxMode !== undefined || dto.lines || dto.exchanges !== undefined || dto.dairy !== undefined || dto.advancePaise !== undefined || dto.discountPaise !== undefined || dto.rateOverrides !== undefined || dto.gold !== undefined || dto.loyaltyPoints !== undefined || dto.metalAccountFineMg !== undefined || dto.customerId) {
       //const lineInputs = dto.lines ?? inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty }));
-      const lineInputs = dto.lines ?? inv.lines.map(l => ({
-        productId: String(l.productId),
-        qty: l.qty, ...(l.huids?.length && { huids: l.huids }),
-        ...(l.makingType !== undefined && {
-          makingType: l.makingType,
-          makingValue: l.makingValue,
-        }),
-      }));
+      const lineInputs = dto.lines ?? inv.lines.map(toLineInput);
 
       const exInputs = dto.exchanges !== undefined ? dto.exchanges : toExInputs(inv.exchanges);
       const dairyInputs = dto.dairy !== undefined ? dto.dairy : (inv.dairy ?? []);
@@ -384,14 +380,7 @@ export class PosService implements OnModuleInit {
       if (!inv.customerId) throw new BadRequestException('Customer is required before finalizing');
 
       //const b = await this.build(inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty })), toExInputs(inv.exchanges),
-        const b = await this.build(inv.lines.map(l => ({
-        productId: String(l.productId),
-        qty: l.qty, ...(l.huids?.length && { huids: l.huids }),
-        ...(l.makingType !== undefined && {
-          makingType: l.makingType,
-          makingValue: l.makingValue,
-        }),
-      })), toExInputs(inv.exchanges),
+        const b = await this.build(inv.lines.map(toLineInput), toExInputs(inv.exchanges),
 
         inv.dairy ?? [], inv.advancePaise ?? 0, session, String(inv.customerId), inv.taxMode ?? 'GST',
         opts.asOf, inv.totals?.discountPaise ?? 0,
@@ -416,6 +405,7 @@ export class PosService implements OnModuleInit {
       const finalizedAt = opts.finalizedAt ?? new Date();
       const number = await this.nextNumber(inv.branchId, inv.taxMode === 'NON_GST' ? 'BOS' : 'INV', session, finalizedAt);
       let negativeStock = false;
+      b.lines = await this.settleLines(b.lines, { invoiceId: String(inv._id), invoiceNumber: number, branchId: String(inv.branchId) }, user, session);
       for (const l of b.lines) {
         try {
           const mv = await this.inventory.move({ productId: String(l.productId), branchId: String(inv.branchId), type: 'SALE',
@@ -486,6 +476,20 @@ export class PosService implements OnModuleInit {
     });
   }
 
+  /** The last details of the lines: items that were not in the system get their product (and SKU) and stock, and every line keeps its photo. */
+  private async settleLines(lines: any[], ctx: { invoiceId: string; invoiceNumber: string; branchId: string }, user: AuthUser, session: ClientSession) {
+    const known = await this.products.find({ _id: { $in: lines.filter(l => !l.newItem).map(l => l.productId) } }).session(session).lean(), out: any[] = [];
+    let categoryId = '';
+    for (const l of lines) {
+      const photo = l.photo ?? known.find(p => String(p._id) === String(l.productId))?.images?.[0];
+      if (!l.newItem) { out.push({ ...l, ...(photo && { photo }) }); continue; }
+      categoryId ||= await this.productsSvc.directSaleCategory();
+      const p = await this.productsSvc.addFromBill({ id: String(l.productId), item: l.newItem, makingType: l.makingType, makingValue: l.makingValue, qty: l.qty, huids: l.huids, photo, categoryId, ...ctx }, user.id, session);
+      out.push({ ...l, sku: p.sku });
+    }
+    return out;
+  }
+
   // ---------------- a bill made offline that was held ----------------
   /**
    * Finishes it at the amount the customer really paid (owner or admin). It is priced with the rates of the sale's time; what still differs
@@ -496,8 +500,7 @@ export class PosService implements OnModuleInit {
     if (inv.status === 'FINAL') return inv;
     if (inv.status !== 'DRAFT') throw new ConflictException('This bill was cancelled. Make it again by hand.');
     if (!inv.customerId) throw new BadRequestException('Customer is required before finalizing');
-    let lines: LineDto[] = inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty, ...(l.huids?.length && { huids: l.huids }),
-      ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }) })), discount: number = inv.totals?.discountPaise ?? 0;
+    let lines: LineDto[] = inv.lines.map(toLineInput), discount: number = inv.totals?.discountPaise ?? 0;
     const price = () => this.build(lines, toExInputs(inv.exchanges), inv.dairy ?? [], inv.advancePaise ?? 0, undefined, String(inv.customerId), inv.taxMode ?? 'GST', p.asOf, discount,
       { branchId: String(inv.branchId), rateOverrides: inv.rateOverrides ?? {}, overriddenBy: inv.rateOverrideBy ? String(inv.rateOverrideBy) : undefined });
     let b = await price();
@@ -586,6 +589,8 @@ export class PosService implements OnModuleInit {
     const number = await this.nextNumber(orig.branchId, orig.taxMode === 'NON_GST' ? 'BOSCN' : 'CN', session, finalizedAt);
     for (const l of r.lines)
       await this.inventory.move({ productId: String(l.productId), branchId, type: 'RETURN', qty: l.qty, refType: 'CREDIT_NOTE', refId: String(_id), note: dto.reason, actorId: user.id }, session);
+    const cameNew = r.lines.filter(l => (l as any).newItem).map(l => l.productId);          // it was typed on the bill; now it is in the shop, so it can be found and sold like the others
+    if (cameNew.length) await this.products.updateMany({ _id: { $in: cameNew } }, { $set: { active: true } }, { session });
 
     const totals = negate(r.totals);
     const payments = dto.refunds.map(p => ({ ...p, amountPaise: -p.amountPaise })); // refunds are negative receipts
@@ -657,6 +662,7 @@ export class PosService implements OnModuleInit {
       makingType: l.makingType,
       makingValue: l.makingValue,
       huids: l.huids,
+      photo: l.photo,
       diamond: l.diamond && { summary: l.diamond.summary, count: l.diamond.count, caratHundredths: l.diamond.caratHundredths, stones: l.diamond.stones },
       hsn: l.hsn,
       qty: l.qty,
@@ -704,6 +710,7 @@ export class PosService implements OnModuleInit {
         type: inv.type,
         status: inv.status,
         date: inv.finalizedAt ?? inv.createdAt,
+        photos: inv.printPhotos !== false,
         taxMode: inv.taxMode ?? 'GST',
         ...(inv.type === 'CREDIT_NOTE' && {
           reason: inv.reason,
@@ -733,14 +740,21 @@ export class PosService implements OnModuleInit {
     };
   }
 
-  /** A4 PDF built from the customer-safe view only. FINAL invoices are integrity-checked against their stored hash first. */
-  async pdfFor(id: string, user: AuthUser, size?: Paper) {
+  /** PDF built from the customer-safe view only. FINAL invoices are integrity-checked against their stored hash first. `photos` overrides what was chosen on the bill. */
+  async pdfFor(id: string, user: AuthUser, size?: Paper, photos?: boolean) {
     const inv = await this.load(id, user);
     if (inv.status === 'FINAL' && inv.contentHash && computeHash(inv.toObject()) !== inv.contentHash)
       throw new ConflictException('Invoice integrity check failed — the stored invoice was altered. Contact the administrator.');
     const view = await this.customerView(id, user);
     const template = await this.templates.forBranch(String(inv.branchId));          // the owner's invoice template for this branch
-    const buffer = await this.pdf.render(this.pdf.invoiceDoc(view, inv.status === 'DRAFT', size ?? view.branch.invoicePaper, template));
+    const paper = size ?? view.branch.invoicePaper, doc = () => this.pdf.invoiceDoc(view, inv.status === 'DRAFT', paper, template);
+    if ((photos ?? view.document.photos) && paper !== '80MM') for (const i of view.items as any[]) i.image = await photoForPdf(i.photo);
+    const buffer = await this.pdf.render(doc()).catch(e => {                  // a damaged picture must not stop the bill
+      if (!(view.items as any[]).some(i => i.image)) throw e;
+      this.log.warn(`Bill ${inv.number ?? id} is printed without photos: ${e?.message}`);
+      for (const i of view.items as any[]) delete i.image;
+      return this.pdf.render(doc());
+    });
     return { buffer, filename: `${inv.number ?? `DRAFT-${id}`}.pdf` };
   }
 

@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Connection, Model, Types } from 'mongoose';
-import { AuthUser } from '@ajay/shared';
+import { AuthUser, addMonths, interestFor, loanPlan, monthlyInterest, payModeLabel, ratePctText } from '@ajay/shared';
 import { env } from '../../config';
 import { formatINR } from '../../common/utils/money';
 import { saveOnce } from '../../common/utils/once';
@@ -15,23 +15,17 @@ import { Loan, LoanTxn } from './loan.schema';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
 export const istDay = (d = new Date()) => new Date(d.getTime() + 19_800_000).toISOString().slice(0, 10);
-const dayNum = (day: string) => Math.floor(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
-export const addMonths = (day: string, months: number) => {
-  const d = new Date(`${day}T00:00:00Z`), m = d.getUTCMonth() + months, y = d.getUTCFullYear() + Math.floor(m / 12), mm = ((m % 12) + 12) % 12;
-  const last = new Date(Date.UTC(y, mm + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, mm, Math.min(d.getUTCDate(), last))).toISOString().slice(0, 10);
-};
-/** Simple interest on `principal` for the days between two dates, at `ratePct` per month on a 30-day month, rounded to the paisa. */
-export const interestFor = (principalPaise: number, ratePctPerMonth: number, fromDay: string, toDay: string) => {
-  const days = dayNum(toDay) - dayNum(fromDay);
-  return days > 0 ? Math.round((principalPaise * ratePctPerMonth * days) / 3000) : 0;
-};
+export { addMonths, interestFor };
 export interface LoanState { outstandingPaise: number; ratePctPerMonth: number; accruedUpTo: string; interestDuePaise: number }
 /** What is owed on `asOf`: interest already posted + interest accrued since. */
 export const owedOn = (l: LoanState, asOf: string) => {
   const pending = interestFor(l.outstandingPaise, l.ratePctPerMonth, l.accruedUpTo, asOf);
   return { pendingInterestPaise: pending, interestDuePaise: l.interestDuePaise + pending, outstandingPaise: l.outstandingPaise, totalToClosePaise: l.outstandingPaise + l.interestDuePaise + pending };
 };
+
+const grams = (mg: number) => (mg / 1000).toFixed(3);
+/** 2026-12-23 → 23/12/2026, as on the other documents. */
+const dayText = (day: string) => day.split('-').reverse().join('/');
 
 @Injectable()
 export class LoansService implements OnModuleInit {
@@ -61,7 +55,7 @@ export class LoansService implements OnModuleInit {
       throw new BadRequestException({ code: 'CASH_LIMIT', message: `A cash loan of ${formatINR(env.LOAN_CASH_LIMIT_PAISE)} or more needs confirmation (the law restricts large cash lending). Pay by bank/UPI, or confirm to continue.` });
     for (const i of dto.items) if (i.netMg > i.grossMg) throw new BadRequestException(`${i.description}: net weight cannot exceed gross weight`);
     const start = dto.startDate ?? istDay(); if (start > istDay()) throw new BadRequestException('Start date cannot be in the future');
-    const items = dto.items.map(i => ({ description: i.description, metal: i.metal, karat: i.metal === 'GOLD' ? i.karat : undefined, purityPct: lotPurity(i as any), grossMg: i.grossMg, netMg: i.netMg, valuePaise: i.valuePaise }));
+    const items = dto.items.map(i => ({ description: i.description, metal: i.metal, karat: i.metal === 'GOLD' ? i.karat : undefined, purityPct: lotPurity(i as any), grossMg: i.grossMg, netMg: i.netMg, valuePaise: i.valuePaise, ...(i.photos?.length && { photos: i.photos }) }));
     return saveOnce(this.conn, 'loan', dto, async session => {
       const loanNo = await this.numbering.next(dto.branchId, 'LN', session), voucherNo = await this.numbering.next(dto.branchId, 'LR', session);
       const [loan] = await this.loans.create([{ loanNo, branchId: oid(dto.branchId), customerId: oid(dto.customerId), principalPaise: dto.principalPaise, outstandingPaise: dto.principalPaise, ratePctPerMonth: dto.ratePctPerMonth,
@@ -109,7 +103,7 @@ export class LoansService implements OnModuleInit {
       const base = { loanId: l._id, loanNo: l.loanNo, branchId: l.branchId, customerId: l.customerId, mode: dto.mode, voucherNo, asOf, principalAfterPaise: principalAfter, interestDueAfterPaise: dueAfter, note: dto.note, createdBy: oid(user.id) };
       if (dto.interestPaise) await this.txns.create([{ ...base, kind: 'INTEREST', amountPaise: dto.interestPaise }], { session });
       if (dto.principalPaise) await this.txns.create([{ ...base, kind: 'PRINCIPAL', amountPaise: dto.principalPaise }], { session });
-      return upd;
+      return { ...upd.toJSON(), payment: { voucherNo, asOf, interestPaise: dto.interestPaise, principalPaise: dto.principalPaise, principalAfterPaise: principalAfter, interestDueAfterPaise: dueAfter } };   // the till prints its slip
     });
   }
 
@@ -163,8 +157,29 @@ export class LoansService implements OnModuleInit {
     return ls.map(l => ({ loanId: String(l._id), loanNo: l.loanNo, customerId: String(l.customerId), branchId: String(l.branchId), maturityDate: l.maturityDate, overdue: today > l.maturityDate, ...owedOn(l, today < l.accruedUpTo ? l.accruedUpTo : today) }));
   }
 
-  async receiptData(id: string, user: AuthUser) {
-    const l = await this.load(id, user), [c, b] = await Promise.all([this.customers.findOne(String(l.customerId)), this.branches.findOne(String(l.branchId))]);
-    return { loan: l.toJSON() as any, customer: { name: c.name, mobile: c.mobile }, branch: { name: b.name, address: b.address, gstin: b.gstin, receiptPaper: (b as any).receiptPaper ?? 'A5' } };
+  private async parties(l: any) {
+    const [c, b] = await Promise.all([this.customers.findOne(String(l.customerId)), this.branches.findOne(String(l.branchId))]);
+    return { customer: { name: c.name, mobile: c.mobile }, branch: { name: b.name, address: b.address, gstin: b.gstin, receiptPaper: (b as any).receiptPaper ?? 'A5' } };
+  }
+
+  /** The pledge slip: what was pledged (with its photos), the amount lent, and what it costs per month and until the due date. */
+  async pledgeSlip(id: string, user: AuthUser, money: (paise: number) => string) {
+    const l = await this.load(id, user), plan = loanPlan(l.principalPaise, l.ratePctPerMonth, l.startDate, l.maturityDate);
+    const rows: [string, string][] = [['Date', dayText(l.startDate)], ['Due date', dayText(l.maturityDate)], ['Rate of interest', `${ratePctText(l.ratePctPerMonth)} per month (simple)`], ['Interest per month (30 days)', money(plan.monthlyPaise)],
+      [`Interest until the due date (${plan.days} days)`, money(plan.interestPaise)], ['Total to pay on the due date', money(plan.totalPaise)], ['Pledged value', money(l.totalValuePaise)],
+      ...l.items.map((i, n): [string, string] => [`Item ${n + 1}`, `${i.description} — ${i.metal === 'GOLD' ? `${i.karat ?? ''}K gold` : 'silver'}, gross ${grams(i.grossMg)} g, net ${grams(i.netMg)} g, value ${money(i.valuePaise)}`])];
+    return { ...(await this.parties(l)), loan: l, photos: l.items.flatMap(i => i.photos ?? []), slip: { title: 'LOAN AGAINST ORNAMENTS', receiptNo: l.loanNo, date: l.createdAt, rows, amountPaise: l.principalPaise, amountLabel: 'Loan amount given', partyLabel: 'Pledged by',
+      note: 'Interest is charged per day on the loan amount that is still open. Paying a part of the loan lowers the interest from that day.' } };
+  }
+
+  /** The slip for one collection: interest and loan amount received under one receipt number, and what is still open after it. */
+  async paymentSlip(id: string, voucherNo: string, user: AuthUser, money: (paise: number) => string) {
+    const l = await this.load(id, user), txns = await this.txns.find({ loanId: l._id, voucherNo, kind: { $in: ['INTEREST', 'PRINCIPAL'] } }).lean();
+    if (!txns.length) throw new NotFoundException('No payment with this receipt number on this loan');
+    const got = (kind: string) => txns.filter(t => t.kind === kind).reduce((s, t) => s + t.amountPaise, 0), interest = got('INTEREST'), principal = got('PRINCIPAL'), t = txns[0], open = t.principalAfterPaise ?? 0, due = t.interestDueAfterPaise ?? 0;
+    const rows: [string, string][] = [['Loan no', l.loanNo], ['Loan amount', `${money(l.principalPaise)} on ${dayText(l.startDate)}`], ['Pledged items', l.items.map(i => i.description).join(', ')], ['Interest calculated up to', dayText(t.asOf ?? l.startDate)],
+      ...(interest ? [['Interest received', money(interest)] as [string, string]] : []), ...(principal ? [['Loan amount received', money(principal)] as [string, string]] : []), ['Paid by', payModeLabel(t.mode!)],
+      ['Loan amount still open', money(open)], ['Interest still due', money(due)], ...(open > 0 ? [['Interest per month from now', money(monthlyInterest(open, l.ratePctPerMonth))] as [string, string], ['Due date', dayText(l.maturityDate)] as [string, string]] : [])];
+    return { ...(await this.parties(l)), slip: { title: 'LOAN PAYMENT RECEIPT', receiptNo: voucherNo, date: t.at, rows, amountPaise: interest + principal, ...(open + due === 0 && { note: 'This loan is fully paid.' }) } };
   }
 }

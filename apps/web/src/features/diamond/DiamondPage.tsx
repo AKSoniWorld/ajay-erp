@@ -123,14 +123,14 @@ function Build({ branchId, onClose, onDone }: { branchId: string; onClose: () =>
   const [mType, setMType] = useState('PER_GRAM'), [mValue, setMValue] = useState(''), [design, setDesign] = useState(''), [huid, setHuid] = useState(false), [pick, setPick] = useState<string[]>([]);
   const subs: any[] = cats.data?.find(c => c._id === cat)?.children ?? [], chosen = (free.data?.items ?? []).filter((s: any) => pick.includes(s._id));
   const value = chosen.reduce((t: number, s: any) => t + s.pricePaise, 0), cost = chosen.reduce((t: number, s: any) => t + s.costPaise, 0);
-  const m = useMutation({ mutationFn: () => api('/diamonds/jewellery', { body: { branchId, name: name.trim(), categoryId: cat, subcategoryId: sub, metal, ...(metal === 'GOLD' ? { karat: Number(karat) } : { purityPct: num(purity) }), grossMg: mgOf(gross), netMg: mgOf(net || gross),
+  const m = useMutation({ mutationFn: () => api('/diamonds/jewellery', { body: { branchId, name: name.trim(), categoryId: cat, ...(sub && { subcategoryId: sub }), metal, ...(metal === 'GOLD' ? { karat: Number(karat) } : { purityPct: num(purity) }), grossMg: mgOf(gross), netMg: mgOf(net || gross),
     makingType: mType, makingValue: rupeesToPaise(num(mValue)), stoneIds: pick, ...(design && { designNo: design }), huidRequired: huid } }), onSuccess: onDone });
   const toggle = (id: string) => setPick(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
   return (
     <Modal title="Set stones into new jewellery" onClose={onClose}>
       <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Solitaire ring" /></Field>
       <div className="grid grid-cols-2 gap-3"><Field label="Category"><select className={inputCls} value={cat} onChange={e => { setCat(e.target.value); setSub(''); }}><option value="">Choose…</option>{cats.data?.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}</select></Field>
-        <Field label="Sub-category"><select className={inputCls} value={sub} onChange={e => setSub(e.target.value)}><option value="">Choose…</option>{subs.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}</select></Field></div>
+        <Field label="Sub-category (optional)"><select className={inputCls} value={sub} onChange={e => setSub(e.target.value)}><option value="">None</option>{subs.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}</select></Field></div>
       <div className="grid grid-cols-3 gap-3"><Field label="Metal"><select className={inputCls} value={metal} onChange={e => setMetal(e.target.value)}><option value="GOLD">Gold</option><option value="SILVER">Silver</option></select></Field>
         {metal === 'GOLD' ? <Field label="Purity"><select className={inputCls} value={karat} onChange={e => setKarat(e.target.value)}><option value="18">18K</option><option value="22">22K</option><option value="24">24K</option></select></Field> : <Field label="Purity %"><Input value={purity} onChange={e => setPurity(e.target.value)} /></Field>}
         <Field label="Design no."><Input value={design} onChange={e => setDesign(e.target.value)} /></Field></div>
@@ -143,7 +143,7 @@ function Build({ branchId, onClose, onDone }: { branchId: string; onClose: () =>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={huid} onChange={e => setHuid(e.target.checked)} />Make HUID compulsory on the bill for this piece</label>
       <p className="text-sm text-muted">Stones: value {formatINR(value)} (cost {formatINR(cost)}). The gold and making charge are added when it is billed.</p>
       {m.error && <p className="text-sm text-danger" role="alert">{(m.error as Error).message}</p>}
-      <Button variant="primary" className="w-full" busy={m.isPending} disabled={name.trim().length < 2 || !cat || !sub || mgOf(gross) < 1 || pick.length < 1 || (net !== '' && mgOf(net) > mgOf(gross))} onClick={() => m.mutate()}>Make the piece</Button>
+      <Button variant="primary" className="w-full" busy={m.isPending} disabled={name.trim().length < 2 || !cat || mgOf(gross) < 1 || pick.length < 1 || (net !== '' && mgOf(net) > mgOf(gross))} onClick={() => m.mutate()}>Make the piece</Button>
     </Modal>);
 }
 

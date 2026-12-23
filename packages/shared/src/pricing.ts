@@ -1,3 +1,5 @@
+import { NewItem, productOfNewItem } from './new-item';
+
 /**
  * Pricing rules shared by the server and the offline till. Money is paise, weight is mg.
  * apps/api/tests/pricing-parity.test.ts checks this against the server's own engines, so a bill priced on a device
@@ -195,6 +197,7 @@ export function buildQuote(a: {
   qty?: number;
   makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
   makingValue?: number;
+  newItem?: NewItem;
 }[]; exchanges?: ExchangeInput[];
 
   dairyAdjustment?: Paise; dairyAvailable?: Paise; discountPaise?: Paise; taxMode?: 'GST' | 'NON_GST';
@@ -203,7 +206,7 @@ export function buildQuote(a: {
   if (new Set(ids).size !== ids.length) throw new Error('Duplicate product lines; increase qty instead');
   const ownMaking: Paise[] = [];                                    // the making charge of each item's own setting
   const lines = a.lines.map(it => {
-    const p = a.products[it.productId];
+    const p = it.newItem ? productOfNewItem(it.productId, it.newItem, it) : a.products[it.productId];
     if (!p || p.active === false) throw new Error(`Product ${it.productId} is unavailable`);
     const key = p.metal === 'GOLD' ? (p.karat ? `GOLD_${p.karat}K` : undefined) : p.metal === 'SILVER' ? 'SILVER' : undefined;
     if (p.metal === 'GOLD' && !key) throw new Error(`${p.sku} has no karat set`);

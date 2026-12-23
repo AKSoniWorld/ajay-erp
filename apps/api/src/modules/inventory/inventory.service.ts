@@ -5,6 +5,7 @@ import { escapeRegex } from '../../common/dto/page-query.dto';
 import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
+import { HuidService } from '../huid/huid.service';
 import { BranchStock, MovementType, StockMovement } from './stock.schema';
 
 const SIGN: Record<MovementType, 1 | -1 | 0> = {
@@ -25,7 +26,7 @@ export class InventoryService {
     @InjectModel(StockMovement.name) private moves: Model<StockMovement>,
     @InjectModel(Product.name) private products: Model<Product>,
     @InjectConnection() private conn: Connection,
-    private branches: BranchesService,
+    private branches: BranchesService, private huid: HuidService,
   ) {}
 
   /**
@@ -62,10 +63,16 @@ export class InventoryService {
   }
 
   /** Manual opening stock / correction (inventory.write). */
-  async adjust(dto: { productId: string; branchId: string; qty: number; type: 'OPENING' | 'ADJUST'; note?: string; requestId?: string }, actorId: string) {
+  async adjust(dto: { productId: string; branchId: string; qty: number; type: 'OPENING' | 'ADJUST'; note?: string; huids?: string[]; requestId?: string }, actorId: string) {
+    const { huids = [], ...entry } = dto;
+    if (huids.length > Math.max(0, dto.qty)) throw new BadRequestException(`${huids.length} HUIDs for ${Math.max(0, dto.qty)} new piece(s): enter one HUID per piece`);
     if (!(await this.products.exists({ _id: dto.productId }))) throw new NotFoundException('Product not found');
     await this.branches.assertAllExist([dto.branchId]);
-    return saveOnce(this.conn, 'stock-adjust', dto, session => this.move({ ...dto, refType: 'MANUAL', actorId }, session));
+    return saveOnce(this.conn, 'stock-adjust', dto, async session => {
+      const moved = await this.move({ ...entry, refType: 'MANUAL', actorId }, session);
+      if (huids.length) await this.huid.registerIn({ productId: dto.productId, branchId: dto.branchId, huids }, actorId, session);
+      return moved;
+    });
   }
 
   async stockList(scope: string[] | undefined, q: string | undefined, page: number, limit: number, branchId?: string) {

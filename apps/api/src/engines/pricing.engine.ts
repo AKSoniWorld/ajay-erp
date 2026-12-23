@@ -5,6 +5,7 @@ export interface InvoiceLine {
   name: string; sku: string; metalValue: Paise; making: Paise;
   hsn?: string; qty?: number; karat?: number; purityPct?: number; grossMg?: number; netMg?: number; // jewellery details (customer-visible)
   huids?: string[];   // hallmark ids of the pieces on this line
+  photo?: string;     // address of the picture that is printed next to it
   diamond?: { summary: string; count: number; caratHundredths: number; stones: unknown[] };   // stone details of a diamond piece
   ratePerGramPaise?: Paise; makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT'; makingValue?: number;   // applied SALE rate + making method (customer-visible)
 }
@@ -159,7 +160,7 @@ export function toCustomerInvoice(r: ReturnType<typeof calculate>, lines: Invoic
       ...(l.grossMg !== undefined && { grossWeightMg: l.grossMg }),
       ...(l.netMg !== undefined && { netWeightMg: l.netMg }),
       // Sale rate applied and making charge are shown on the invoice. Old-metal (exchange) rates are never part of this view.
-      jewelleryValue: l.metalValue, making: l.making, ...(l.huids?.length && { huids: l.huids }), ...(l.diamond && { diamond: l.diamond }),
+      jewelleryValue: l.metalValue, making: l.making, ...(l.huids?.length && { huids: l.huids }), ...(l.photo && { photo: l.photo }), ...(l.diamond && { diamond: l.diamond }),
       ...(l.ratePerGramPaise !== undefined && { ratePerGramPaise: l.ratePerGramPaise }),
       ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }),
       amount: l.metalValue + l.making,

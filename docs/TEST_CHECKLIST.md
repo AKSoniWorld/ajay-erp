@@ -11,6 +11,8 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 4. [ ] **Staff**: create the Owner and the Sales staff for branch A. Staff cannot see Rates edit, Branches, Staff or Audit in the menu.
 5. [ ] **Products**: add a 22K gold chain (gross 10.000 g, net 10.000 g, making ₹ per gram), a silver anklet, and a piece with a stone value. Each gets a SKU and a QR.
 6. [ ] Opening stock: 5 of the chain at A.
+6a. [ ] Add a ring with a category but **no subcategory** and **no opening stock** → it is saved and has 1 piece at A.
+6b. [ ] Add an item with **This item has a HUID** ticked and two HUIDs typed → 2 pieces, and both HUIDs are listed on its page. Open it again, **Add to stock** 1 piece with its HUID → 3 pieces.
 7. [ ] **Print tag**: test tag, then the chain's tag. Size is right; the QR scans with a phone and reads `AJ:<SKU>`.
 
 ## B. Selling at branch A (Sales staff)
@@ -24,6 +26,9 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 15. [ ] **Staff discount limit**: as Owner set 5% and ₹2,000 (*Money → Staff discount limit*). As Staff give ₹2,000 off a ₹77,250 bill → fine; ₹2,001 → refused with the reason; making charge 0 → refused. As Owner the same bill is accepted.
 15a. [ ] **Without GST** at branch A as Staff → bill of supply with a `…-BS-…` number and no GST; Reports show it apart from the GST bills.
 15b. [ ] Add a **PAN** to a customer → it is printed on the next bill. A wrong PAN is refused; an empty one is fine.
+
+15c. [ ] **Photos**: bill an item that has a photo → the photo is on the line and on the A4 invoice. Take another photo for the same item on the next bill → the new one is printed there, the product keeps its own. Untick the photos → invoice without photos. 80 mm never has photos.
+15d. [ ] **Item not in the system**: as Staff bill a "Test payal", silver, 5 g, with a making charge and a HUID → the bill is finished and prints like any other. As Owner: *Products → Only items typed on a bill* lists it with 0 pieces. Return it → 1 piece, and it can be found while billing.
 
 ## C. Customer accounts and dairy
 16. [ ] Receive an **advance** ₹5,000 → receipt prints. Use ₹2,000 of it on a bill → advance tile drops to ₹3,000.
@@ -50,6 +55,7 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 26a. [ ] Take a till offline, change an item's making charge from another device, bill that item offline, go online → the bill is under *Sync → Needs your decision*; press **Finish at …** → it has a number, the date of the sale, and the amount the customer paid. The till shows the number after a minute.
 26b. [ ] Offline: Dairy → Collect 1 instalment → slip printed. Online again → one payment on the scheme, with a receipt number.
 26c. [ ] Open the app in two tabs and on a phone with the same login. Work for an hour, switch the internet off and on a few times → nobody is asked to sign in again.
+26d. [ ] Offline: bill an item that is not in the system → after the internet is back the bill has a number and the same amount.
 
 ## F. Stock, transfers, suppliers
 27. [ ] **Transfer** 2 chains A → B: Owner creates, approves; A sends (A's stock drops); B receives (B's stock rises). Staff cannot create or approve.
@@ -58,6 +64,9 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 29. [ ] **Supplier**: new purchase of the chain with *fine weight* ticked, plus a ₹ making → cash and fine gold owed shown; stock rises. **Pay cash** to settle part of the gold at the market rate → fine owed drops by amount ÷ rate. **Rate cut** converts cash owed to fine. **Give metal** from old-metal stock works only if enough is on hand.
 29a. [ ] **Pay** a supplier by Bank → it is in the day book.
 29b. [ ] **Close a day**, then add an expense to it as Owner → refused; as Admin → accepted, and the day shows that it changed.
+
+29c. [ ] **Loan** (Owner): ₹50,000 with interest ₹1,000 a month → the % shows 2. Add two photos of the item. The pledge slip shows the photos, the interest per month, the interest until the due date and the total.
+29d. [ ] Collect ₹5,000 on the loan → **Print the slip** and **Send to customer** work (try the second one on a phone with WhatsApp). The slip shows interest, principal and what is still owed. Open the loan again → **Slip** in the history prints the same one.
 
 ## G. Reports, audit, public
 30. [ ] **Reports → Sales** for today: totals equal the sum of the bills; GST and bill-of-supply rows are separate. Download CSV (opens in Excel) and PDF.

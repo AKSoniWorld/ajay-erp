@@ -54,7 +54,7 @@ export class PosController {
 
   @Get('invoices/:id/pdf') @RequirePermission('invoice.create')
   async pdf(@Id() id: string, @Query() q: PdfQueryDto, @CurrentUser() u: AuthUser) {
-    const { buffer, filename } = await this.svc.pdfFor(id, u, q.size);
+    const { buffer, filename } = await this.svc.pdfFor(id, u, q.size, q.photos && q.photos === '1');
     return pdfFile(buffer, filename, !!q.download);
   }
 

@@ -25,6 +25,7 @@ export function BillDetail() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['invoice', id] }); qc.invalidateQueries({ queryKey: ['invoice-view', id] }); qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['bill-returns', id] }); setDialog(null); };
   const canReturn = hasPermission(role, 'invoice.void') && inv.data?.status === 'FINAL' && inv.data?.type === 'SALE';
   const returns = useQuery({ queryKey: ['bill-returns', id], queryFn: () => api<ReturnQuote>(`/pos/invoices/${id}/return-quote`, { body: {} }), enabled: canReturn, retry: false });
+  const [photosPick, setPhotos] = useState<boolean | null>(null);
   const verify = useMutation({ mutationFn: () => api<{ ok: boolean }>(`/pos/invoices/${id}/verify`) });
 
   const b = inv.data, v = view.data;
@@ -33,6 +34,7 @@ export function BillDetail() {
 
   const t = b.totals ?? {}, internal = role !== 'STAFF', canVoid = hasPermission(role, 'invoice.void');
   const isFinalSale = b.status === 'FINAL' && b.type === 'SALE', isCN = b.type === 'CREDIT_NOTE', back = isCN ? b.settlement : null;
+  const hasPhotos = (b.lines ?? []).some((l: any) => l.photo), photos = photosPick ?? b.printPhotos !== false;
   const backOf = (l: any) => returns.data?.items.find(i => i.productId === String(l.productId))?.qtyReturned ?? 0;
   return (
     <div className="mx-auto max-w-4xl p-6">
@@ -45,7 +47,8 @@ export function BillDetail() {
           {v?.document?.againstInvoice && <p className="text-sm text-muted">Against bill {v.document.againstInvoice}{v.document.reason ? ` — ${v.document.reason}` : ''}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <PrintButton kind="invoice" variant="ghost" path={`/pos/invoices/${id}/pdf`} />
+          {hasPhotos && <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={photos} onChange={e => setPhotos(e.target.checked)} />Photos</label>}
+          <PrintButton kind="invoice" variant="ghost" path={`/pos/invoices/${id}/pdf${hasPhotos ? `?photos=${photos ? 1 : 0}` : ''}`} />
           {isFinalSale && v?.customer?.mobile && <Button variant="ghost" onClick={() => setDialog('wa')}>WhatsApp</Button>}
           {canVoid && b.status === 'FINAL' && <Button onClick={() => verify.mutate()} busy={verify.isPending}>Check integrity</Button>}
           {canReturn && returns.data?.quote && <Button variant="danger" onClick={() => setDialog('credit')}>Return items</Button>}
@@ -72,7 +75,7 @@ export function BillDetail() {
         <table className="w-full text-sm">
           <thead><tr className="border-b border-line text-left text-muted"><th className="p-3 font-medium">Item</th><th className="p-3 text-right font-medium">Rate /g</th><th className="p-3 text-right font-medium">Making</th><th className="p-3 text-right font-medium">Qty</th><th className="p-3 text-right font-medium">Amount</th></tr></thead>
           <tbody>{(b.lines ?? []).map((l: any) => (
-            <tr key={String(l.productId)} className="border-b border-line last:border-0"><td className="p-3"><div className="font-medium">{l.name}</div><div className="text-xs text-muted">{l.sku}{l.karat ? ` · ${l.karat}K` : ''} · net {grams(l.netMg)}</div>{l.diamond?.summary && <div className="text-xs text-muted">Stones: {l.diamond.summary}</div>}{l.huids?.length > 0 && <div className="text-xs font-medium">HUID: {l.huids.join(', ')}</div>}</td>
+            <tr key={String(l.productId)} className="border-b border-line last:border-0"><td className="p-3">{l.photo && <img src={l.photo} alt="" className="float-left mr-3 h-12 w-12 rounded border border-line object-cover" />}<div className="font-medium">{l.name}</div>{l.newItem && <div className="text-xs text-gold-deep">typed on this bill</div>}<div className="text-xs text-muted">{l.sku}{l.karat ? ` · ${l.karat}K` : ''} · net {grams(l.netMg)}</div>{l.diamond?.summary && <div className="text-xs text-muted">Stones: {l.diamond.summary}</div>}{l.huids?.length > 0 && <div className="text-xs font-medium">HUID: {l.huids.join(', ')}</div>}</td>
               <td className="p-3 text-right">{l.ratePerGramPaise ? <><Money paise={l.ratePerGramPaise} />{rateNote(b, l) && <div className="text-xs text-gold-deep">{rateNote(b, l)}</div>}</> : <span className="text-muted">—</span>}</td>
               <td className="p-3 text-right"><Money paise={l.making} /><div className="text-xs text-muted">{makingHow(l)}</div></td>
               <td className="p-3 text-right num">{l.qty}{backOf(l) > 0 && <div className="text-xs text-danger">{backOf(l)} returned</div>}</td><td className="p-3 text-right"><Money paise={l.metalValue + l.stoneValue + l.making} /></td></tr>))}</tbody>

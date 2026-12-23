@@ -11,29 +11,46 @@ import { Modal } from '@/components/ui/Modal';
 export const HUID_RE = /^[A-Za-z0-9]{6}$/;
 const STATUS: Record<string, string> = { IN_STOCK: 'In stock', IN_TRANSIT: 'On its way to another branch', SOLD: 'Sold', VOID: 'Void' };
 
+/** Text with HUIDs separated by space, comma or new line → the HUIDs, and what is not one. */
+export function readHuids(text: string) {
+  const list = text.split(/[\s,;]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
+  return { list, bad: list.filter(h => !HUID_RE.test(h)), twice: list.filter((h, n) => list.indexOf(h) !== n) };
+}
+/** Where HUID numbers are typed or scanned. */
+export function HuidText({ value, onChange, label = 'HUID numbers', hint = 'One 6-character number per piece. Separate them with space, comma or new line.' }: { value: string; onChange: (v: string) => void; label?: string; hint?: string }) {
+  const { bad, twice } = readHuids(value);
+  return <Field label={label} hint={hint} error={bad.length ? `Not a valid HUID (6 letters/digits): ${bad.join(', ')}` : twice.length ? `Entered twice: ${twice.join(', ')}` : undefined}>
+    <textarea className="w-full rounded border border-line bg-surface px-3 py-2 text-sm uppercase" rows={2} value={value} onChange={e => onChange(e.target.value)} placeholder="AB12CD  XY99ZZ" /></Field>;
+}
+
 /** HUIDs of one product: see them, add new ones (one per piece in stock), void a wrong one. */
 export function HuidDialog({ product, branchId, canWrite, onClose }: { product: { _id: string; name: string; sku: string }; branchId: string; canWrite: boolean; onClose: () => void }) {
+  return (
+    <Modal title={`HUID — ${product.name}`} onClose={onClose}>
+      <p className="text-sm text-muted">{product.sku}. One 6-character HUID per hallmarked piece. You can add only as many as you have pieces in stock. If a piece came from another branch and its HUID is still recorded there, type it here to bring it over.</p>
+      <HuidPanel product={product} branchId={branchId} canWrite={canWrite} />
+    </Modal>);
+}
+export function HuidPanel({ product, branchId, canWrite }: { product: { _id: string }; branchId: string; canWrite: boolean }) {
   const qc = useQueryClient(), [text, setText] = useState('');
   const q = useQuery({ queryKey: ['huid', product._id], queryFn: () => api<any>('/huid', { query: { productId: product._id, limit: 100 } }) });
   const { data: branches } = useBranches(), where = (id: string) => (branches && branches.length > 1 ? branches.find(b => b._id === id)?.name ?? 'another branch' : '');
-  const list = text.split(/[\s,;]+/).map(s => s.trim().toUpperCase()).filter(Boolean), bad = list.filter(h => !HUID_RE.test(h));
+  const { list, bad, twice } = readHuids(text);
   const refresh = () => { qc.invalidateQueries({ queryKey: ['huid'] }); setText(''); };
   const add = useMutation({ mutationFn: () => api('/huid', { body: { productId: product._id, branchId, huids: list } }), onSuccess: refresh });
   const voidH = useMutation({ mutationFn: (id: string) => api(`/huid/${id}/void`, { body: { reason: 'Entered by mistake' } }), onSuccess: refresh });
   return (
-    <Modal title={`HUID — ${product.name}`} onClose={onClose}>
-      <p className="text-sm text-muted">{product.sku}. One 6-character HUID per hallmarked piece. You can add only as many as you have pieces in stock. If a piece came from another branch and its HUID is still recorded there, type it here to bring it over.</p>
+    <div className="space-y-3">
       {canWrite && <>
-        <Field label="Add HUIDs" hint="Separate with space, comma or new line"><textarea className="w-full rounded border border-line bg-surface px-3 py-2 text-sm uppercase" rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="AB12CD  XY99ZZ" /></Field>
-        {bad.length > 0 && <p className="text-sm text-danger">Not a valid HUID (6 letters/digits): {bad.join(', ')}</p>}
+        <HuidText label="Add HUID numbers" value={text} onChange={setText} />
         {add.error && <p className="text-sm text-danger" role="alert">{(add.error as Error).message}</p>}
-        <Button variant="primary" busy={add.isPending} disabled={list.length === 0 || bad.length > 0} onClick={() => add.mutate()}>Add {list.length || ''} HUID{list.length === 1 ? '' : 's'}</Button></>}
+        <Button type="button" variant="primary" busy={add.isPending} disabled={list.length === 0 || bad.length > 0 || twice.length > 0} onClick={() => add.mutate()}>Add {list.length || ''} HUID{list.length === 1 ? '' : 's'}</Button></>}
       <ul className="max-h-64 divide-y divide-line overflow-auto rounded border border-line text-sm">{(q.data?.items ?? []).map((h: any) => (
         <li key={h._id} className="flex items-center justify-between gap-3 p-2"><span className="num font-medium">{h.huid}</span>
           <span className="flex items-center gap-3 text-xs text-muted">{h.status === 'SOLD' ? <>Sold{h.invoiceId && <Link className="underline" to={`/invoices/${h.invoiceId}`}>{h.invoiceNumber}</Link>}</> : <>{STATUS[h.status]}{h.status === 'IN_STOCK' && where(h.branchId) && ` · ${where(h.branchId)}`}</>}
-            {canWrite && h.status === 'IN_STOCK' && <button className="underline" onClick={() => voidH.mutate(h._id)}>Void</button>}</span></li>))}
+            {canWrite && h.status === 'IN_STOCK' && <button type="button" className="underline" onClick={() => voidH.mutate(h._id)}>Void</button>}</span></li>))}
         {q.data && q.data.items.length === 0 && <li className="p-4 text-center text-muted">No HUIDs recorded yet.</li>}</ul>
-    </Modal>);
+    </div>);
 }
 
 /** Type a HUID, see where that piece is. */

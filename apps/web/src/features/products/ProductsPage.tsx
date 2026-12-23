@@ -16,13 +16,13 @@ export const makingText = (p: any) => (p.makingType === 'PERCENT' ? `${p.makingV
 
 export function ProductsPage() {
   const role = useAuth(s => s.user!.role), branch = useActiveBranch(), nav = useNavigate();
-  const [q, setQ] = useState(''), [metal, setMetal] = useState(''), [categoryId, setCat] = useState(''), [page, setPage] = useState(1);
+  const [q, setQ] = useState(''), [metal, setMetal] = useState(''), [categoryId, setCat] = useState(''), [page, setPage] = useState(1), [direct, setDirect] = useState(false);
   const [sel, setSel] = useState<Record<string, TagItem>>({}), [tags, setTags] = useState<TagItem[] | null>(null);
   const dq = useDebounced(q);
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => api<any[]>('/categories'), staleTime: 5 * 60_000 });
   const list = useQuery({
-    queryKey: ['products', dq, metal, categoryId, page, branch?._id],
-    queryFn: () => api('/products', { query: { q: dq, metal, categoryId, page, limit: 20, branchId: branch?._id } }),
+    queryKey: ['products', dq, metal, categoryId, page, branch?._id, direct],
+    queryFn: () => api('/products', { query: { q: dq, metal, categoryId, page, limit: 20, branchId: branch?._id, soldDirectly: direct ? 'true' : undefined } }),
     placeholderData: keepPreviousData,
   });
   const items: any[] = list.data?.items ?? [], pages = Math.max(1, Math.ceil((list.data?.total ?? 0) / 20));
@@ -47,6 +47,7 @@ export function ProductsPage() {
         <select aria-label="Category" className={`${inputCls} !w-auto`} value={categoryId} onChange={e => { setCat(e.target.value); setPage(1); }}>
           <option value="">All categories</option>{cats.data?.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
         </select>
+        <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={direct} onChange={e => { setDirect(e.target.checked); setPage(1); }} />Only items typed on a bill</label>
       </div>
 
       <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-paper">

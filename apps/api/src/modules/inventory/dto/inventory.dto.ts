@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsMongoId, IsOptional, IsString, MinLength, ValidateIf, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, Matches, IsMongoId, IsOptional, IsString, MinLength, ValidateIf, MaxLength } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
 import { MOVEMENT_TYPES, MovementType } from '../stock.schema';
 
@@ -10,6 +10,8 @@ export class AdjustDto {
   @IsOptional() @IsIn(['OPENING', 'ADJUST']) type: 'OPENING' | 'ADJUST' = 'ADJUST';
   @ValidateIf(o => o.type !== 'OPENING') @IsString() @MinLength(3, { message: 'a reason (note) is required for adjustments' })
   note?: string;
+  /** HUIDs of the pieces that are added, one per piece. */
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @Matches(/^[A-Za-z0-9]{6}$/, { each: true, message: 'Each HUID must be 6 letters/digits' }) huids?: string[];
   @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class InventoryQueryDto extends PageQueryDto { @IsOptional() @IsMongoId() branchId?: string; }
