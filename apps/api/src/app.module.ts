@@ -40,12 +40,13 @@ import { SyncModule } from './modules/sync/sync.module';
 import { PublicModule } from './modules/public/public.module';
 import { PosModule } from './modules/pos/pos.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { ItemSourceModule } from './modules/item-source/item-source.module';
 
 @Module({
   imports: [
     MongooseModule.forRoot(env.MONGO_URI),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    AuditModule, BranchesModule, UsersModule, AuthModule, CatalogModule, InventoryModule, RatesModule, CustomersModule, ExchangeModule, DairyModule, AccountsModule, GoldModule, BulkModule, MetalModule, DiamondModule, SystemModule, KarigarModule, LoansModule, RemindersModule, HuidModule, LoyaltyModule, DayBookModule, BooksModule, MessagingModule, StockDashboardModule, PrintModule, SuppliersModule, TransfersModule, ReportsModule, SyncModule, PublicModule, PosModule,
+    AuditModule, BranchesModule, UsersModule, AuthModule, CatalogModule, InventoryModule, RatesModule, CustomersModule, ExchangeModule, DairyModule, AccountsModule, GoldModule, BulkModule, MetalModule, DiamondModule, SystemModule, KarigarModule, LoansModule, RemindersModule, HuidModule, LoyaltyModule, DayBookModule, BooksModule, MessagingModule, StockDashboardModule, PrintModule, SuppliersModule, TransfersModule, ItemSourceModule, ReportsModule, SyncModule, PublicModule, PosModule,
   ],
   controllers: [HealthController],
   providers: [

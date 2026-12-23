@@ -8,6 +8,7 @@ import { deletePhoto, detectImage, savePhoto } from '../../common/utils/images';
 import { saveOnce } from '../../common/utils/once';
 import { HuidService } from '../huid/huid.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { Supplier } from '../suppliers/supplier.schema';
 import { CategoriesService } from './categories.service';
 import { Counter } from './counter.schema';
 import { CreateProductDto, NewProductDto, ProductQueryDto, UpdateProductDto } from './dto/catalog.dto';
@@ -27,6 +28,7 @@ export class ProductsService {
     private categories: CategoriesService,
     @InjectConnection() private conn: Connection,
     private inventory: InventoryService, private huid: HuidService,
+    @InjectModel(Supplier.name) private suppliers: Model<Supplier>,
   ) {}
 
   private async nextSku(metal: keyof typeof PREFIX, session?: ClientSession) {
@@ -54,6 +56,9 @@ export class ProductsService {
   /** The hidden category of items that were sold without being in the system. When such an item comes back, the owner gives it its real category. */
   async directSaleCategory(): Promise<string> { return this.categories.hidden('Sold directly on a bill'); }
 
+  /** Has the owner given it a category already? An item that was typed on a bill starts in the hidden one. */
+  async hasRealCategory(p: { categoryId: any }) { return String(p.categoryId) !== (await this.directSaleCategory()); }
+
   /** Inside the transaction that finishes a bill: an item that is not in the system becomes a product, hidden from the lists, with the pieces that are sold now. */
   async addFromBill(i: { id: string; item: NewItem; makingType?: any; makingValue?: number; qty: number; huids?: string[]; branchId: string; categoryId: string; invoiceId: string; invoiceNumber: string; photo?: string }, actorId: string, session: ClientSession) {
     const { _id, sku: _new, active: _a, ...p } = productOfNewItem(i.id, i.item, i), sku = await this.nextSku(p.metal, session);
@@ -64,8 +69,21 @@ export class ProductsService {
     return created;
   }
 
+  /** The vendor of a product is optional; when there is one he must be on the list of suppliers. */
+  private async assertVendor(id?: string | null) {
+    if (id && !(await this.suppliers.exists({ _id: id }))) throw new BadRequestException('Unknown vendor');
+  }
+
+  /** Name and mobile of the vendors of these products. Only for people who may see suppliers. */
+  async vendorsOf(products: { supplierId?: any }[]) {
+    const ids = [...new Set(products.map(p => p.supplierId).filter(Boolean).map(String))];
+    const rows = ids.length ? await this.suppliers.find({ _id: { $in: ids } }).select('name mobile').lean() : [];
+    return new Map(rows.map(s => [String(s._id), { _id: s._id, name: s.name, mobile: s.mobile }]));
+  }
+
   async create(dto: CreateProductDto, actorId: string, session?: ClientSession) {
     await this.categories.assertPair(dto.categoryId, dto.subcategoryId);
+    await this.assertVendor(dto.supplierId);
     const netMg = dto.netMg ?? dto.grossMg;
     if (netMg > dto.grossMg) throw new BadRequestException('netMg cannot exceed grossMg');
     const karat = dto.metal === 'GOLD' ? dto.karat : undefined;
@@ -79,6 +97,7 @@ export class ProductsService {
       const [created] = await this.model.create([{
         ...dto, purityPct, karat, sku, netMg, shortName: dto.shortName ?? dto.name.slice(0, 16),
         categoryId: new Types.ObjectId(dto.categoryId), subcategoryId: dto.subcategoryId ? new Types.ObjectId(dto.subcategoryId) : undefined,
+        supplierId: dto.supplierId ? new Types.ObjectId(dto.supplierId) : undefined,
         qrPayload: QR_PREFIX + sku, createdBy: new Types.ObjectId(actorId),
       }], { session });
       return created;
@@ -89,10 +108,13 @@ export class ProductsService {
   }
 
   async list(q: ProductQueryDto) {
-    const f: Record<string, unknown> = q.soldDirectly === 'true' ? { soldDirectly: true } : { active: q.active !== 'false' };
+    // everything a vendor supplied counts for his quality, also what is sold or switched off
+    const f: Record<string, unknown> = q.soldDirectly === 'true' ? { soldDirectly: true } : q.supplierId && !q.active ? {} : { active: q.active !== 'false' };
     if (q.metal) f.metal = q.metal;
     if (q.categoryId) f.categoryId = new Types.ObjectId(q.categoryId);
     if (q.subcategoryId) f.subcategoryId = new Types.ObjectId(q.subcategoryId);
+    if (q.supplierId) f.supplierId = new Types.ObjectId(q.supplierId);
+    if (q.soldDirectly === 'true' && q.noSource === 'true') f.origin = null;             // null finds a missing one too
     if (q.q) { const rx = new RegExp(escapeRegex(q.q), 'i'); f.$or = [{ name: rx }, { sku: rx }]; }
     const [items, total] = await Promise.all([
       this.model.find(f).sort({ name: 1 }).skip((q.page - 1) * q.limit).limit(q.limit),
@@ -125,6 +147,7 @@ export class ProductsService {
       const sub = rest.subcategoryId !== undefined ? rest.subcategoryId : cur.subcategoryId ? String(cur.subcategoryId) : undefined;
       await this.categories.assertPair(rest.categoryId ?? String(cur.categoryId), sub ?? undefined);
     }
+    await this.assertVendor(rest.supplierId);
     return this.model.findByIdAndUpdate(id, { $set: rest }, { new: true });
   }
 

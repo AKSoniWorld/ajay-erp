@@ -21,6 +21,8 @@ export class BranchesService {
     const filter = user.role === 'ADMIN' ? {} : { _id: { $in: user.branchIds } };
     return this.model.find(filter).sort({ name: 1 });
   }
+  /** Id and name of every open branch, for all owners. Nothing else of another branch is shown. */
+  names() { return this.model.find({ active: true }).select('name code').sort({ name: 1 }).lean(); }
   async findOne(id: string) {
     const b = await this.model.findById(id);
     if (!b) throw new NotFoundException('Branch not found');

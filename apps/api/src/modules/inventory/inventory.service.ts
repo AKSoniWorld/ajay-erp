@@ -99,6 +99,9 @@ export class InventoryService {
     return new Map(rows.map(r => [String(r.productId), r.qty]));
   }
 
+  /** An item that was typed on a bill: the branch that sold it, how many pieces, and the bill. */
+  typedOnBill(productId: string, session?: ClientSession) { return this.moves.findOne({ productId: oid(productId), refType: 'INVOICE', type: 'OPENING' }).session(session ?? null).lean(); }
+
   availability(productId: string, scope?: string[]) {
     const q: Record<string, unknown> = { productId: oid(productId) };
     if (scope) q.branchId = { $in: scope.map(oid) };

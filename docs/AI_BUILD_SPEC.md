@@ -85,7 +85,7 @@ ajay-erp/
 | Void/credit-note invoice | ✔ | ✔ (reason required) | ✘ |
 | Product CRUD | ✔ | ✔ | read |
 | Stock transfer create | ✔ | ✔ | ✘ |
-| Transfer approve | ✔ | ✔ (source branch) | ✘ |
+| Transfer accept / reject | ✔ | ✔ (receiving branch) | ✘ |
 | Dairy create/collect | ✔ | ✔ | collect only |
 | Dairy adjustment edit | ✔ | ✘ | ✘ |
 | Suppliers/purchases | ✔ | ✔ | ✘ |
@@ -127,7 +127,7 @@ Implement as `@Roles()` + `@RequirePermission('invoice.finalize')` with a permis
 - **exchange** (internal): `POST /exchange/preview`, edits only on drafts; `GET /exchange?branchId` (OWNER/ADMIN)
 - **dairy**: `POST /dairy/schemes`, `GET /dairy/schemes/:id` (status via engine), `POST /dairy/schemes/:id/payments`, `GET /dairy/customer/:id/balance`, `POST /dairy/adjustments` (ADMIN), `GET /dairy/receipts/:no/pdf`
 - **customers / suppliers / purchases**: CRUD + `/ledger`
-- **transfers**: `POST`, `POST /:id/approve|reject|dispatch|receive`
+- **transfers**: `POST`, `GET /branches` (names only), `POST /:id/accept|reject|cancel` · **products/:id/source**: `GET`, `POST`
 - **reports**: `/reports/{sales,branch-comparison,old-gold,old-silver,dairy-collection,stock-movement,customer-ledger,supplier-ledger}?from&to&branchId&format=json|csv|pdf`
 - **dashboard**: `GET /dashboard/head-office` (ADMIN)
 - **print**: `POST /print/tag` → ESC/POS bytes (base64) for given product(s), qty, branch printer config
@@ -139,7 +139,7 @@ Error format: `{statusCode, code, message, details}`.
 
 ## 8. State machines
 - **Invoice**: `DRAFT → FINAL (locked) → (credit note creates new FINAL linked)`; `DRAFT → CANCELLED`. FINAL transaction: re-run `calculate` server-side → verify rate snapshot → deduct stock → add RawInventory → debit DairyLedger → allocate number → compute `contentHash` → set `locked`.
-- **Transfer**: `PENDING → APPROVED → IN_TRANSIT → RECEIVED`; or `PENDING → REJECTED`. Stock leaves source at DISPATCH, enters destination at RECEIVE.
+- **Transfer**: `IN_TRANSIT → RECEIVED | REJECTED | CANCELLED`. The sending branch creates it (stock leaves at once); the receiving branch accepts (stock enters) or rejects with a reason (stock goes back); the sender can take it back before that. `PENDING`/`APPROVED` only exist on transfers from before December 2026, and `PENDING` on a request to confirm a piece that was already sold (`forItem`).
 - **Dairy**: derived by `dairyStatus()`; `REDEEMED` set when ledger fully consumed/closed.
 
 ## 9. Engines
@@ -214,7 +214,7 @@ Compose services: `mongo` (replica-set init script), `api` (multi-stage build, n
 8. Customer accounts are separate ledgers: ADVANCE, DUE, DAIRY, PURCHASES (derived), EXCHANGES (internal). Due arises only from an owner/admin credit sale; advance is applied as a payment source (not a price change).
 9. PDFs are generated server-side from the whitelisted customer view only. ₹ needs Noto Sans installed (Docker: fonts-noto-core), else PDFs show "Rs.". Tag printing returns printer-ready bytes (ESC/POS or TSPL per branch); transport (WebUSB/Bluetooth/agent) is a frontend concern.
 10. Two invoice types: in a GST-registered branch any user who bills chooses per bill (`taxMode` GST, the default, or NON_GST); an unregistered branch (no GSTIN) makes bills of supply only (no GST, own BS series, titled "BILL OF SUPPLY"); only the admin changes registration (audited); reports keep the two separate.
-11. Suppliers are settled in CASH and FINE gold/silver (three separate balances); fine weight = net × purity % (24K 100%, 22K 91.6%, 18K 75%); cash ↔ fine conversions use the admin-set 24K gold / silver MARKET rate (kind MARKET); balances can go negative (= advance). Transfers: stock leaves the source at dispatch and enters the destination at receipt; full-quantity receipt only (shortages via manual adjustment).
+11. Suppliers are settled in CASH and FINE gold/silver (three separate balances); fine weight = net × purity % (24K 100%, 22K 91.6%, 18K 75%); cash ↔ fine conversions use the admin-set 24K gold / silver MARKET rate (kind MARKET); balances can go negative (= advance). Transfers: stock leaves the source when they are sent and enters the destination when they are accepted; full-quantity only (shortages via manual adjustment).
 12. Offline sync: provisional receipts on the device, official numbers at sync; sales re-priced with the rates of the sale time and sent to review on mismatch; oversell allowed and flagged; masters last-write-wins on the server (devices never push master edits). See docs/SYNC_PROTOCOL.md.
 6. Thermal tags use a local print agent or WebUSB; browser Bluetooth is best-effort.
 13. No limit and no warning on cash received (decided by the shop with its CA). Staff discount limit per branch: `Branch.staffDiscount { maxPct, maxPaise }`, set by the admin or the branch's owner (`PUT /branches/:id/staff-discount`, admin for all: `PUT /branches/staff-discount`).

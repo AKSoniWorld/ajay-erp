@@ -20,7 +20,7 @@ export async function makeTill() {
   const rateModel: any = { findOne: (f: any) => { const r = f.branchId ? null : rateRows.find(x => x.metal === f.metal && x.kind === f.kind && x.karat === f.karat) ?? null; return { sort: () => ({ session: () => ({ lean: async () => r }) }) }; } };
   (stock as any).aggregate = (st: any[]) => ({ session: async () => [{ qty: stock.docs.filter(s => String(s.productId) === String(st[0].$match.productId)).reduce((n, s) => n + Math.max(0, s.qty), 0) }] });       // pieces held in all branches
   const huid: any = new HuidService(huids as any, products as any, stock as any, conn), inventory: any = new InventoryService(stock as any, moves as any, products as any, conn, branches, huid);
-  const categories: any = { hidden: async () => HIDDEN, assertPair: async () => undefined }, catalog: any = new ProductsService(products as any, counters as any, categories, conn, inventory, huid);
+  const categories: any = { hidden: async () => HIDDEN, assertPair: async () => undefined }, catalog: any = new ProductsService(products as any, counters as any, categories, conn, inventory, huid, none);
   const loyalty: any = new LoyaltyService(points as any, pointsLedger as any, config as any, conn), account: any = new AccountsService(accounts as any, ledger as any, none, none, counters as any, conn, branches, customers, {} as any);
   const ok = async () => undefined;
   const pos: any = new PosService(invoices as any, products as any, counters as any, conn, new RatesService(rateModel, branches), inventory, branches, customers, catalog, { record: async () => ({ _id: oid() }) } as any,

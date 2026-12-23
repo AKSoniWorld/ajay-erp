@@ -12,6 +12,7 @@ import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { Money } from '@/components/ui/Money';
 import { PayModeOptions } from '@/components/ui/PayMode';
 import { num } from '@/features/pos/types';
+import { gradeOf } from '@/features/products/ProductsPage';
 import { useSaveOnce } from '@/offline/saveOnce';
 import { KIND, Owed, mgOf } from './bits';
 import { NewPurchase, PurchaseDialog } from './PurchaseDialogs';
@@ -29,6 +30,7 @@ export function SupplierPage() {
   const prof = useQuery({ queryKey: ['supplier', id], queryFn: () => api<any>(`/suppliers/${id}`) });
   const led = useQuery({ queryKey: ['supplier-ledger', id, acct, page], queryFn: () => api<any>(`/suppliers/${id}/ledger`, { query: { account: acct, page, limit: 15 } }), placeholderData: keepPreviousData });
   const pur = useQuery({ queryKey: ['purchases', 'supplier', id], queryFn: () => api<any>('/purchases', { query: { supplierId: id, limit: 10 } }) });
+  const goods = useQuery({ queryKey: ['products', 'vendor', id], queryFn: () => api<any>('/products', { query: { supplierId: id, limit: 10 } }) });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['purchases'] }); qc.invalidateQueries({ queryKey: ['stock'] }); qc.invalidateQueries({ queryKey: ['bulk-stock'] }); qc.invalidateQueries({ queryKey: ['supplier', id] }); qc.invalidateQueries({ queryKey: ['supplier-ledger', id] }); qc.invalidateQueries({ queryKey: ['suppliers'] }); setDlg(null); };
   const s = prof.data, items: any[] = led.data?.items ?? [], pages = Math.max(1, Math.ceil((led.data?.total ?? 0) / 15));
   if (prof.isError) return <div className="p-6 text-danger">{(prof.error as Error).message}</div>;
@@ -86,6 +88,14 @@ export function SupplierPage() {
             {pur.data && pur.data.items.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">No purchases yet. Use the Purchase button to record one.</td></tr>}</tbody>
         </table>
       </div>
+
+      <h2 className="mt-10 font-medium">Products from {s.name}</h2>
+      <div className="mt-2 overflow-x-auto rounded-lg border border-line bg-paper">
+        <table className="w-full text-sm"><tbody>{(goods.data?.items ?? []).map((p: any) => (
+          <tr key={p._id} className="border-b border-line last:border-0"><td className="p-3"><Link to={`/products/${p._id}`} className="font-medium hover:underline">{p.name}</Link><div className="text-xs text-muted">{p.sku}</div></td><td className="p-3 text-muted">{gradeOf(p)}</td><td className="p-3 text-right num">{grams(p.netMg)}</td></tr>))}
+          {goods.data && goods.data.items.length === 0 && <tr><td className="p-6 text-center text-muted">No product has this vendor yet. Choose the vendor when you add or edit a product.</td></tr>}</tbody></table>
+      </div>
+      {(goods.data?.total ?? 0) > 10 && <p className="mt-2 text-sm"><Link className="underline" to={`/products?vendor=${id}`}>All {goods.data.total} products of this vendor</Link></p>}
 
       {dlg === 'purchase' && <NewPurchase supplier={{ _id: s._id, name: s.name }} defaultBranch={active?._id} onClose={() => setDlg(null)} onDone={p => { refresh(); setOpenId(p._id); }} />}
       {openId && <PurchaseDialog id={openId} onClose={() => setOpenId('')} onChanged={refresh} />}

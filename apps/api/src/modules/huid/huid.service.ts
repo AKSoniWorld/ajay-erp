@@ -95,9 +95,25 @@ export class HuidService {
       if (!r) throw new ConflictException(`HUID ${h} was already sold or is no longer available`);
     }
   }
-  async arrive(huids: string[], toBranchId: any, transferNo: string, userId: string, session: ClientSession) {
+  async arrive(huids: string[], toBranchId: any, transferNo: string, userId: string, session: ClientSession, event = 'RECEIVED') {
     for (const h of huids)
-      await this.model.findOneAndUpdate({ huid: h, status: 'IN_TRANSIT' }, { $set: { status: 'IN_STOCK', branchId: oid(toBranchId) }, $push: { events: { type: 'RECEIVED', at: new Date(), ref: transferNo, by: userId } } }, { new: true, session });
+      await this.model.findOneAndUpdate({ huid: h, status: 'IN_TRANSIT' }, { $set: { status: 'IN_STOCK', branchId: oid(toBranchId) }, $push: { events: { type: event, at: new Date(), ref: transferNo, by: userId } } }, { new: true, session });
+  }
+
+  /** The piece was sold at another branch as an item that was typed on a bill: its HUID belongs to that item now. It is sold, or in stock there when it already came back. */
+  async toSoldItem(huids: string[], i: { productId: any; branchId: any; invoiceId?: any; invoiceNumber?: string }, transferNo: string, userId: string, session: ClientSession) {
+    if (!huids.length) return;
+    const back = ((await this.stock.findOne({ productId: oid(i.productId), branchId: oid(i.branchId) }).session(session).lean())?.qty ?? 0) > 0, now = new Date();
+    for (const h of huids) {
+      const r = await this.model.findOneAndUpdate({ huid: h, status: 'IN_STOCK' }, { $set: { productId: oid(i.productId), branchId: oid(i.branchId), status: back ? 'IN_STOCK' : 'SOLD', ...(!back && i.invoiceId && { invoiceId: oid(i.invoiceId), invoiceNumber: i.invoiceNumber, soldAt: now }) },
+        $push: { events: { type: 'SOLD', at: now, ref: i.invoiceNumber ?? transferNo, by: userId, note: transferNo } } }, { new: true, session });
+      if (!r) throw new ConflictException(`HUID ${h} was already sold or is no longer available`);
+    }
+  }
+  /** That was wrong: the HUID goes back to its own item and branch. */
+  async backFromSoldItem(huids: string[], productId: any, branchId: any, transferNo: string, userId: string, session: ClientSession) {
+    for (const h of huids)
+      await this.model.updateOne({ huid: h }, { $set: { productId: oid(productId), branchId: oid(branchId), status: 'IN_STOCK' }, $unset: { invoiceId: 1, invoiceNumber: 1, soldAt: 1 }, $push: { events: { type: 'CAME_BACK', at: new Date(), ref: transferNo, by: userId } } }, { session });
   }
 
   async list(q: HuidListQueryDto, user: AuthUser) {

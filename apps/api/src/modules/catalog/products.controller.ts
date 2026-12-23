@@ -3,7 +3,7 @@ import {
   UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { AuthUser } from '@ajay/shared';
+import { AuthUser, hasPermission } from '@ajay/shared';
 import { memoryStorage } from 'multer';
 import { CurrentUser, RequirePermission } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
@@ -21,11 +21,12 @@ export class ProductsController {
   create(@Body() dto: NewProductDto, @CurrentUser() u: AuthUser) { return this.svc.add(dto, u.id); }
 
   @Get() @RequirePermission('product.read')
-  async list(@Query() q: ProductQueryDto) {
-    const r = await this.svc.list(q);
-    if (!q.branchId) return r;
-    const qty = await this.inventory.branchQty(q.branchId, r.items.map(p => String(p._id)));   // the branch scope guard has checked branchId
-    return { ...r, items: r.items.map(p => ({ ...p.toJSON(), stockQty: qty.get(String(p._id)) ?? 0 })) };
+  async list(@Query() q: ProductQueryDto, @CurrentUser() u: AuthUser) {
+    const r = await this.svc.list(q), vendors = hasPermission(u.role, 'supplier.manage') ? await this.svc.vendorsOf(r.items) : new Map();
+    const items = r.items.map(p => ({ ...p.toJSON(), ...(vendors.has(String(p.supplierId)) && { vendor: vendors.get(String(p.supplierId)) }) }));
+    if (!q.branchId) return { ...r, items };
+    const ids = r.items.map(p => String(p._id)), qty = await this.inventory.branchQty(q.branchId, ids);   // the branch scope guard has checked branchId
+    return { ...r, items: items.map((p, n) => ({ ...p, stockQty: qty.get(ids[n]) ?? 0 })) };
   }
 
   @Get('by-code/:code') @RequirePermission('product.read')
@@ -35,7 +36,8 @@ export class ProductsController {
   async one(@Param('id', ParseObjectIdPipe) id: string, @CurrentUser() u: AuthUser) {
     const p = await this.svc.findOne(id);
     const availability = await this.inventory.availability(id, u.role === 'ADMIN' ? undefined : u.branchIds);
-    return { ...p.toJSON(), availability };
+    const vendor = hasPermission(u.role, 'supplier.manage') ? (await this.svc.vendorsOf([p])).get(String(p.supplierId)) : undefined;
+    return { ...p.toJSON(), availability, ...(vendor && { vendor }) };
   }
 
   @Patch(':id') @RequirePermission('product.write')

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { Connection, Model, Types } from 'mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
 import { saveOnce } from '../../common/utils/once';
@@ -8,12 +8,14 @@ import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
 import { InventoryService } from '../inventory/inventory.service';
 import { NumberingService } from '../numbering/numbering.service';
-import { CancelPurchaseDto, CreatePurchaseDto, PurchaseQueryDto } from './dto/supplier.dto';
+import { CancelPurchaseDto, CreatePurchaseDto, PurchaseItemDto, PurchaseQueryDto } from './dto/supplier.dto';
 import { Purchase } from './supplier.schema';
 import { BulkService, fineMgOf, lotPurity } from '../bulk/bulk.service';
 import { fineOf, SuppliersService } from './suppliers.service';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
+/** A purchase as the form sends it; `alreadySold` can only be set by the ERP itself. */
+export type PurchaseEntry = Omit<CreatePurchaseDto, 'items'> & { items: (PurchaseItemDto & { alreadySold?: boolean })[] };
 
 @Injectable()
 export class PurchasesService {
@@ -35,13 +37,22 @@ export class PurchasesService {
    * its unitCostPaise is then only the making/labour in cash.
    */
   async create(dto: CreatePurchaseDto, user: AuthUser) {
+    const record = await this.prepare(dto, user);
+    return saveOnce(this.conn, 'purchase', dto, record);
+  }
+
+  /** The same inside another transaction. `alreadySold`: an item that was typed on a bill and entered here afterwards; its pieces are not added to the stock again. */
+  async createIn(dto: PurchaseEntry, user: AuthUser, session: ClientSession) { return (await this.prepare(dto, user))(session); }
+
+  private async prepare(dto: PurchaseEntry, user: AuthUser): Promise<(session: ClientSession) => Promise<any>> {
     if (user.role !== 'ADMIN' && !user.branchIds.includes(dto.branchId)) throw new ForbiddenException('Branch access denied');
     await this.branches.assertAllExist([dto.branchId]);
     await this.suppliers.findActive(dto.supplierId);
 
     const ids = dto.items.filter(i => i.productId).map(i => i.productId!);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Each product can appear once; increase qty instead');
-    const prods = ids.length ? await this.products.find({ _id: { $in: ids }, active: true }).lean() : [];
+    const sold = new Set(dto.items.filter(i => i.alreadySold).map(i => i.productId));
+    const prods = ids.length ? (await this.products.find({ _id: { $in: ids } }).lean()).filter(p => p.active || sold.has(String(p._id))) : [];
     const byId = new Map(prods.map(p => [String(p._id), p]));
     const items: any[] = dto.items.map(i => {
       if (i.bulk) {                                                  // combined lot: becomes a BulkStock lot, not a product
@@ -61,7 +72,7 @@ export class PurchasesService {
         metal = p.metal; fineMg = fineOf(p.netMg, p.purityPct) * i.qty;
       }
       return { productId: p?._id, sku: p?.sku, description: i.description ?? p!.name, qty: i.qty, unitCostPaise: i.unitCostPaise,
-        amountPaise: i.qty * i.unitCostPaise, settleInFine: !!i.settleInFine, metal, fineMg };
+        amountPaise: i.qty * i.unitCostPaise, settleInFine: !!i.settleInFine, metal, fineMg, ...(i.alreadySold && { alreadySold: true }) };
     });
     const subtotalPaise = items.reduce((s, i) => s + i.amountPaise, 0), gstPaise = dto.gstPaise ?? 0;
     const totalPaise = subtotalPaise + gstPaise, paidPaise = dto.payment?.amountPaise ?? 0;
@@ -69,7 +80,7 @@ export class PurchasesService {
     const fineSilverMg = items.filter(i => i.metal === 'SILVER').reduce((s, i) => s + i.fineMg, 0);
     if (paidPaise > totalPaise) throw new BadRequestException('The first payment cannot exceed the cash part of the purchase');
 
-    return saveOnce(this.conn, 'purchase', dto, async session => {
+    return async session => {
       const number = await this.numbering.next(dto.branchId, 'PU', session);
       const pid = new Types.ObjectId();
       for (const i of items)                                          // combined lots are created in this same transaction, linked to this purchase
@@ -87,8 +98,9 @@ export class PurchasesService {
         throw e;
       }
       for (const i of items)
-        if (i.productId) await this.inventory.move({ productId: String(i.productId), branchId: dto.branchId, type: 'PURCHASE', qty: i.qty,
+        if (i.productId && !i.alreadySold) await this.inventory.move({ productId: String(i.productId), branchId: dto.branchId, type: 'PURCHASE', qty: i.qty,
           refType: 'PURCHASE', refId: String(p._id), actorId: user.id }, session);
+      if (ids.length) await this.products.updateMany({ _id: { $in: ids.map(oid) }, supplierId: null }, { $set: { supplierId: oid(dto.supplierId) } }, { session });   // the vendor of a product that has none yet
       if (totalPaise || fineGoldMg || fineSilverMg)
         await this.suppliers.moveAccounts(dto.supplierId, { cash: totalPaise, gold: fineGoldMg, silver: fineSilverMg },
           { kind: 'PURCHASE', purchaseId: p._id, purchaseNo: number, billNo: dto.billNo, branchId: oid(dto.branchId), createdBy: oid(user.id) }, session);
@@ -98,7 +110,7 @@ export class PurchasesService {
           purchaseId: p._id, purchaseNo: number, branchId: oid(dto.branchId), createdBy: oid(user.id) }, session);
       }
       return p;
-    });
+    };
   }
 
   /** Admin only. Reverses stock and what we owe (cash and metal). Refused if the stock was already sold/moved. Payments already made stay on the supplier's account. */
@@ -108,7 +120,7 @@ export class PurchasesService {
         { $set: { status: 'CANCELLED', cancelReason: dto.reason, cancelledAt: new Date(), cancelledBy: oid(user.id) } }, { new: true, session });
       if (!p) throw new ConflictException('Purchase not found or already cancelled');
       for (const i of p.items)
-        if (i.productId) {
+        if (i.productId && !i.alreadySold) {
           try {
             await this.inventory.move({ productId: String(i.productId), branchId: String(p.branchId), type: 'ADJUST', qty: -i.qty,
               refType: 'PURCHASE_CANCEL', refId: String(p._id), note: `Purchase ${p.number} cancelled`, actorId: user.id }, session);
@@ -138,6 +150,8 @@ export class PurchasesService {
     const names = await this.suppliers.names(items.map(i => i.supplierId));
     return { items: items.map(i => ({ ...i, supplierName: names.get(String(i.supplierId)) ?? null })), total, page: q.page, limit: q.limit };
   }
+
+  async isActive(id: string, session: ClientSession) { return (await this.model.findById(id).session(session))?.status === 'ACTIVE'; }
 
   async get(id: string, user: AuthUser) {
     const p = await this.model.findById(id);

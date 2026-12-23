@@ -5,7 +5,7 @@ import { dateTimeIST } from '@/lib/format';
 import { Button } from '@/components/ui/Button';
 import { inputCls } from '@/components/ui/Field';
 
-const ENTITIES = ['Auth', 'Branches', 'Users', 'Rates', 'Products', 'Categories', 'Inventory', 'Customers', 'Pos', 'Dairy', 'Accounts', 'Suppliers', 'Purchases', 'Transfers', 'Exchange', 'Sync'];
+const ENTITIES = ['Auth', 'Branches', 'Users', 'Rates', 'Products', 'Categories', 'Inventory', 'Customers', 'Pos', 'Dairy', 'Accounts', 'Suppliers', 'Purchases', 'Transfers', 'ItemSource', 'Exchange', 'Sync'];
 
 /** Who changed what, and when. Passwords and tokens are never recorded. */
 export function AuditPage() {

@@ -64,7 +64,7 @@ export function HuidLookup({ onClose }: { onClose: () => void }) {
       {q.isError && <p className="text-sm text-danger" role="alert">{(q.error as Error).message}</p>}
       {h && <div className="space-y-1 text-sm"><div><b className="num">{h.huid}</b> — {STATUS[h.status]}</div><div>{h.product?.name} <span className="text-muted">({h.product?.sku})</span></div>
         {h.invoiceId && <div>Sold on <Link className="underline" to={`/invoices/${h.invoiceId}`}>{h.invoiceNumber}</Link>{h.soldAt && ` · ${dateTimeIST(h.soldAt)}`}</div>}
-        <ul className="mt-2 space-y-1 text-xs text-muted">{h.events.map((e: any, i: number) => <li key={i}>{dateTimeIST(e.at)} · {e.type.toLowerCase()}{e.ref ? ` ${e.ref}` : ''}</li>)}</ul></div>}
+        <ul className="mt-2 space-y-1 text-xs text-muted">{h.events.map((e: any, i: number) => <li key={i}>{dateTimeIST(e.at)} · {e.type.toLowerCase().replace(/_/g, ' ')}{e.ref ? ` ${e.ref}` : ''}</li>)}</ul></div>}
     </Modal>);
 }
 

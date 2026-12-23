@@ -22,6 +22,7 @@ export class CreateProductDto {
   @IsOptional() @IsBoolean() huidRequired?: boolean;
   @IsMongoId() categoryId: string;
   @IsOptional() @IsMongoId() subcategoryId?: string | null;                     // null takes it off
+  @IsOptional() @IsMongoId() supplierId?: string | null;                        // vendor of the pieces; null takes it off
   @IsIn(METALS) metal: 'GOLD' | 'SILVER' | 'DIAMOND';
   @IsOptional() @IsIn([24, 22, 18]) karat?: 24 | 22 | 18;                       // required for GOLD
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) purityPct?: number; // gold: defaults from karat
@@ -56,5 +57,7 @@ export class ProductQueryDto extends PageQueryDto {
   @IsOptional() @IsIn(METALS) metal?: string;
   @IsOptional() @Type(() => String) @IsIn(['true', 'false']) active?: string;
   @IsOptional() @IsIn(['true']) soldDirectly?: string;   // items that were not in the system and were sold on a bill
+  @IsOptional() @IsIn(['true']) noSource?: string;       // of those: only where nobody has entered yet where the piece came from
+  @IsOptional() @IsMongoId() supplierId?: string;        // pieces of this vendor
   @IsOptional() @IsMongoId() branchId?: string;   // adds stockQty for this branch to every item
 }

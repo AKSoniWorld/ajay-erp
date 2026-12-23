@@ -15,16 +15,18 @@ import { UnsureEntry } from '@/components/ui/UnsureEntry';
 import { photoForm } from '@/lib/photo';
 import { newId } from '@/offline/db';
 import { useSaveOnce } from '@/offline/saveOnce';
+import { VendorField } from '@/features/suppliers/VendorField';
+import { ItemSource } from './ItemSource';
 import { TagDialog } from './TagDialog';
 
-const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false, description: '' };
+const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', supplierId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false, description: '' };
 type F = typeof blank;
 const mg = (s: string) => Math.round(num(s) * 1000);
 
 export function ProductForm() {
   const { id } = useParams(), [sp] = useSearchParams(), nav = useNavigate(), qc = useQueryClient();
   const role = useAuth(s => s.user!.role), branch = useActiveBranch(), { data: branches } = useBranches();
-  const canWrite = hasPermission(role, 'product.write'), canStock = hasPermission(role, 'inventory.write');
+  const canWrite = hasPermission(role, 'product.write'), canStock = hasPermission(role, 'inventory.write'), canVendor = hasPermission(role, 'supplier.manage');
   
   const [f, setF] = useState<F>(blank), [qr, setQr] = useState(''), [tag, setTag] = useState(false), [err, setErr] = useState('');
   const [showNewCategory, setShowNewCategory] = useState(false);
@@ -78,7 +80,7 @@ const addSubcategory = useMutation({
   const loaded = useRef<{ id?: string; f: F }>({ f });
   useEffect(() => {
     if (!p) return;
-    const now: F = { name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId ?? '', metal: p.metal, karat: String(p.karat ?? 22),
+    const now: F = { name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId ?? '', supplierId: p.supplierId ?? '', metal: p.metal, karat: String(p.karat ?? 22),
       purity: String(p.purityPct ?? 92.5), gross: String(p.grossMg / 1000), net: String(p.netMg / 1000), makingType: p.makingType,
       making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired, description: p.description ?? '' };
     // the product is read again after stock or a photo is added: what is being typed in the other fields must survive that
@@ -89,7 +91,7 @@ const addSubcategory = useMutation({
 
   const subs = cats.data?.find(c => c._id === f.categoryId)?.children ?? [];
   const body = () => ({
-    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), metal: f.metal,
+    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), ...(canVendor && (f.supplierId ? { supplierId: f.supplierId } : id ? { supplierId: null } : {})), metal: f.metal,
     ...(f.metal === 'GOLD' ? { karat: Number(f.karat) } : { purityPct: num(f.purity) }),
         grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross),
     ...(f.making.trim() !== '' ? {
@@ -134,6 +136,8 @@ const addSubcategory = useMutation({
         <div className="mt-4 flex items-center justify-between rounded-lg border border-gold bg-gold-wash p-4 text-sm">
           <span>Saved as <b>{p.sku}</b>. Print its QR tag so it can be scanned at the counter.</span><Button variant="primary" onClick={() => setTag(true)}>Print tag</Button>
         </div>)}
+
+      {p?.soldDirectly && canVendor && <ItemSource key={p._id} product={p} onChanged={() => { for (const k of ['product', 'products']) qc.invalidateQueries({ queryKey: [k] }); }} />}
 
       <form className="mt-6 grid gap-5 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
         <Field label="Name"><Input disabled={dis} value={f.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Gold Chain 22K" autoFocus={!id} /></Field>
@@ -235,6 +239,7 @@ const addSubcategory = useMutation({
     </div>
   )}
 </div>
+        {canVendor && <VendorField disabled={dis} value={f.supplierId} onChange={v => set('supplierId', v)} hint="Who made or supplied it, in case of a quality problem. Sales staff do not see it." />}
         <Field label="Metal"><select disabled={dis} className={inputCls} value={f.metal} onChange={e => set('metal', e.target.value)}><option value="GOLD">Gold</option><option value="SILVER">Silver</option><option value="DIAMOND">Diamond</option></select></Field>
         {f.metal === 'GOLD'
           ? <Field label="Karat" hint="Decides which gold rate prices this piece"><select disabled={dis} className={inputCls} value={f.karat} onChange={e => set('karat', e.target.value)}><option value="24">24K (100%)</option><option value="22">22K (91.6%)</option><option value="18">18K (75%)</option></select></Field>

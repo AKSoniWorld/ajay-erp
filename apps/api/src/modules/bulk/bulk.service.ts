@@ -88,17 +88,10 @@ export class BulkService {
         const done: any[] = [];
         for (const [itemNo, it] of dto.items.entries()) {
           if (!!it.productId === !!it.newProduct) throw new BadRequestException('Each item needs either an existing product or the details of a new one');
-          const product: any = it.productId ? await this.products.findById(it.productId).session(session) : await this.productsSvc.create(it.newProduct!, user.id, session);
+          const product: any = it.productId ? await this.products.findById(it.productId).session(session) : await this.productsSvc.create({ ...(lot.source?.supplierId && { supplierId: lot.source.supplierId }), ...it.newProduct! }, user.id, session);   // a lot from a purchase knows its vendor
           if (!product) throw new NotFoundException('Product not found');
           this.assertMatches(lot, product);
-          const n = it.pieces, w = n * product.netMg, gross = lot.remainingGrossMg !== undefined && lot.remainingGrossMg !== null ? n * product.grossMg : undefined;
-          const upd = await this.lots.findOneAndUpdate({ _id: lot._id, status: 'OPEN', remainingPieces: { $gte: n }, remainingNetMg: { $gte: w }, ...(gross !== undefined && { remainingGrossMg: { $gte: gross } }) },
-            { $inc: { remainingPieces: -n, remainingNetMg: -w, ...(gross !== undefined && { remainingGrossMg: -gross }) } }, { new: true, session });
-          if (!upd) {
-            const cur = await this.lots.findById(lot._id).session(session);
-            throw new BadRequestException(`${product.sku}: ${n} piece${n > 1 ? 's' : ''} (${g3(w)}) is more than is left in ${lot.lotNo} — ${cur?.remainingPieces ?? 0} piece(s), ${g3(cur?.remainingNetMg ?? 0)}. `
-              + 'Check the weights, or ask an admin to correct the combined stock.');
-          }
+          const n = it.pieces, { upd, w, gross } = await this.deduct(lot, product, n, session);
           const { movement } = await this.inventory.move({ productId: String(product._id), branchId: String(lot.branchId), type: 'BULK_IN', qty: n, refType: 'BULK', refId: String(lot._id),
             note: `From ${lot.lotNo}`, actorId: user.id }, session);
           const [row] = await this.moves.create([{ lotId: lot._id, lotNo: lot.lotNo, branchId: lot.branchId, type: 'CONVERT', pieces: -n, netMg: -w, grossMg: gross !== undefined ? -gross : undefined,
@@ -120,13 +113,57 @@ export class BulkService {
     }
   }
 
+  /** Takes pieces and their weight out of the lot, never more than is left. */
+  private async deduct(lot: any, product: any, n: number, session: ClientSession) {
+    const w = n * product.netMg, gross = lot.remainingGrossMg !== undefined && lot.remainingGrossMg !== null ? n * product.grossMg : undefined;
+    const upd = await this.lots.findOneAndUpdate({ _id: lot._id, status: 'OPEN', remainingPieces: { $gte: n }, remainingNetMg: { $gte: w }, ...(gross !== undefined && { remainingGrossMg: { $gte: gross } }) },
+      { $inc: { remainingPieces: -n, remainingNetMg: -w, ...(gross !== undefined && { remainingGrossMg: -gross }) } }, { new: true, session });
+    if (!upd) {
+      const cur = await this.lots.findById(lot._id).session(session);
+      throw new BadRequestException(`${product.sku}: ${n} piece${n > 1 ? 's' : ''} (${g3(w)}) is more than is left in ${lot.lotNo} — ${cur?.remainingPieces ?? 0} piece(s), ${g3(cur?.remainingNetMg ?? 0)}. `
+        + 'Check the weights, or ask an admin to correct the combined stock.');
+    }
+    return { upd, w, gross };
+  }
+
+  /** The pieces and the weight of one CONVERT row go back into the lot. */
+  private async putBack(r: any, reason: string, user: AuthUser, session: ClientSession) {
+    const upd = await this.lots.findOneAndUpdate({ _id: r.lotId, status: { $ne: 'VOID' } },
+      { $inc: { remainingPieces: -r.pieces, remainingNetMg: -r.netMg, ...(r.grossMg !== undefined && r.grossMg !== null && { remainingGrossMg: -r.grossMg }) }, $set: { status: 'OPEN' } }, { new: true, session });
+    if (!upd) throw new BadRequestException('This combined stock is void');
+    try {
+      await this.moves.create([{ lotId: upd._id, lotNo: upd.lotNo, branchId: upd.branchId, type: 'UNDO_CONVERT', pieces: -r.pieces, netMg: -r.netMg, grossMg: r.grossMg ? -r.grossMg : undefined,
+        remainingPieces: upd.remainingPieces, remainingNetMg: upd.remainingNetMg, productId: r.productId, sku: r.sku, productName: r.productName, undoOf: r._id, opId: r.opId, note: reason, createdBy: oid(user.id) }], { session });
+    } catch (e: any) { if (e?.code === 11000) throw new BadRequestException('This conversion was already undone'); throw e; }
+  }
+
+  // ---------- an item that was typed on a bill turned out to be from this lot (ItemSourceService) ----------
+  /** Its pieces were counted in and out on the bill, so only the lot changes. The category may differ: the item has none of its own yet. */
+  async takeSold(lotId: string, product: any, n: number, opId: string, note: string, user: AuthUser, session: ClientSession, soldAt: string) {
+    const lot = await this.lots.findById(lotId).session(session);
+    if (!lot) throw new NotFoundException('Combined stock not found');
+    this.assertBranch(user, lot.branchId);
+    if (String(lot.branchId) !== soldAt) throw new BadRequestException(`${lot.lotNo} belongs to another branch than the one that sold ${product.sku}`);
+    if (lot.status !== 'OPEN') throw new BadRequestException(`${lot.lotNo} is ${lot.status === 'CONSUMED' ? 'fully used' : 'void'}`);
+    this.assertMatches(lot, product, false);
+    const { upd, w, gross } = await this.deduct(lot, product, n, session);
+    await this.moves.create([{ lotId: lot._id, lotNo: lot.lotNo, branchId: lot.branchId, type: 'CONVERT', pieces: -n, netMg: -w, grossMg: gross !== undefined ? -gross : undefined,
+      remainingPieces: upd.remainingPieces, remainingNetMg: upd.remainingNetMg, productId: product._id, sku: product.sku, productName: product.name, opId, itemNo: 0, note, createdBy: oid(user.id) }], { session });
+    if (upd.remainingPieces === 0 && upd.remainingNetMg === 0) await this.lots.updateOne({ _id: lot._id }, { $set: { status: 'CONSUMED' } }, { session });
+    return lot;
+  }
+  async putSoldBack(lotId: any, opId: string, user: AuthUser, session: ClientSession) {
+    const r = await this.moves.findOne({ lotId: oid(lotId), opId, type: 'CONVERT' }).session(session).lean();
+    if (r) await this.putBack(r, 'The source of the item was changed', user, session);
+  }
+
   /** The piece must be the same kind of stock as the lot: metal, purity and category. */
-  private assertMatches(lot: any, p: any) {
+  private assertMatches(lot: any, p: any, category = true) {
     const bad = (what: string) => { throw new BadRequestException(`${p.sku} is not ${what} of ${lot.lotNo}, so it cannot be taken from it`); };
     if (p.metal !== lot.metal) bad('the same metal');
     if (lot.metal === 'GOLD' && p.karat !== lot.karat) bad(`${lot.karat}K like the gold`);
     if (lot.metal === 'SILVER' && Math.abs((p.purityPct ?? 0) - lot.purityPct) > 0.01) bad('the same purity');
-    if (String(p.categoryId) !== String(lot.categoryId)) bad('in the same category');
+    if (category && String(p.categoryId) !== String(lot.categoryId)) bad('in the same category');
     if (!(p.netMg > 0)) throw new BadRequestException(`${p.sku} has no net weight`);
   }
 
@@ -177,17 +214,13 @@ export class BulkService {
     return this.conn.transaction(async session => {
       const rows = await this.moves.find({ lotId: oid(lotId), opId: dto.opId, type: 'CONVERT' }).session(session).lean();
       if (!rows.length) throw new NotFoundException('That conversion was not found');
+      const typed = rows.find(r => !r.stockMovementId);
+      if (typed) throw new BadRequestException(`${typed.sku} was typed on a bill. Change where it came from on its product page.`);
       for (const r of rows) {
         try { await this.inventory.move({ productId: String(r.productId), branchId: String(r.branchId), type: 'ADJUST', qty: r.pieces, refType: 'BULK', refId: lotId,
           note: `Undo conversion from ${r.lotNo}: ${dto.reason}`, actorId: user.id }, session); }
         catch (e: any) { throw new BadRequestException(`${r.sku} was already sold or moved, so this conversion cannot be undone.`); }
-        const upd = await this.lots.findOneAndUpdate({ _id: oid(lotId), status: { $ne: 'VOID' } },
-          { $inc: { remainingPieces: -r.pieces, remainingNetMg: -r.netMg, ...(r.grossMg !== undefined && r.grossMg !== null && { remainingGrossMg: -r.grossMg }) }, $set: { status: 'OPEN' } }, { new: true, session });
-        if (!upd) throw new BadRequestException('This combined stock is void');
-        try {
-          await this.moves.create([{ lotId: upd._id, lotNo: upd.lotNo, branchId: upd.branchId, type: 'UNDO_CONVERT', pieces: -r.pieces, netMg: -r.netMg, grossMg: r.grossMg ? -r.grossMg : undefined,
-            remainingPieces: upd.remainingPieces, remainingNetMg: upd.remainingNetMg, productId: r.productId, sku: r.sku, productName: r.productName, undoOf: r._id, opId: dto.opId, note: dto.reason, createdBy: oid(user.id) }], { session });
-        } catch (e: any) { if (e?.code === 11000) throw new BadRequestException('This conversion was already undone'); throw e; }
+        await this.putBack(r, dto.reason, user, session);
       }
       return this.view(await this.lots.findById(lotId).session(session));
     });

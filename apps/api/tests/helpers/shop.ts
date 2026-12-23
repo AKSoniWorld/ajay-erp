@@ -16,25 +16,25 @@ export async function makeShop() {
     ...(await import('../../src/modules/suppliers/suppliers.service')), ...(await import('../../src/modules/suppliers/purchases.service')), ...(await import('../../src/modules/loans/loans.service')), ...(await import('../../src/modules/karigar/karigar.service')),
     ...(await import('../../src/modules/metal/metal.service')), ...(await import('../../src/modules/daybook/daybook.service')), ...(await import('../../src/modules/accounts/accounts.service')), ...(await import('../../src/modules/dairy/dairy.service')),
     ...(await import('../../src/modules/gold/gold.service')), ...(await import('../../src/modules/bulk/bulk.service')), ...(await import('../../src/modules/loyalty/loyalty.service')), ...(await import('../../src/modules/inventory/inventory.service')),
-    ...(await import('../../src/modules/exchange/raw-inventory.service')), ...(await import('../../src/modules/diamond/diamond.service')), ...(await import('../../src/modules/transfers/transfers.service')), ...(await import('../../src/modules/huid/huid.service')), ...(await import('../../src/modules/catalog/products.service')),
+    ...(await import('../../src/modules/exchange/raw-inventory.service')), ...(await import('../../src/modules/diamond/diamond.service')), ...(await import('../../src/modules/transfers/transfers.service')), ...(await import('../../src/modules/huid/huid.service')), ...(await import('../../src/modules/catalog/products.service')), ...(await import('../../src/modules/item-source/item-source.service')),
   } as any;
-  const A = id(), B = id(), CUST = id(), CAT = id(), SUB = id(), user: AuthUser = { id: id(), name: 'Admin', role: 'ADMIN', branchIds: [A, B] };
+  const A = id(), B = id(), CUST = id(), CAT = id(), SUB = id(), HIDDEN = id(), user: AuthUser = { id: id(), name: 'Admin', role: 'ADMIN', branchIds: [A, B] };
   const side = () => ({ issuedFineMg: 0, receivedFineMg: 0, returnedFineMg: 0 });
   const db: Record<string, Fake> = {
     suppliers: withDefaults(() => ({ balancePaise: 0, goldFineMg: 0, silverFineMg: 0, active: true })), supplierLedger: new Fake(), purchases: withDefaults(() => ({ status: 'ACTIVE' })),
     loans: withDefaults(() => ({ interestPaidPaise: 0, principalPaidPaise: 0 })), loanTxns: new Fake(), karigars: withDefaults(() => ({ fineGoldMg: 0, fineSilverMg: 0, cashPaise: 0, active: true })), jobs: withDefaults(() => ({ GOLD: side(), SILVER: side(), labourPaise: 0 })), karigarLedger: new Fake(), holdings: new Fake(),
     metalAccounts: new Fake(), metalLedger: new Fake(), rawTransfers: new Fake(), cash: new Fake(), accounts: new Fake(), ledger: new Fake(), schemes: withDefaults(() => ({ balancePaise: 0, paidPaise: 0 })), dairyPayments: new Fake(), dairyLedger: new Fake(),
     lots: uniqueRequest(), lotMoves: new Fake(), gold: uniqueRequest(), goldLedger: new Fake(), points: new Fake(), pointsLedger: new Fake(), config: new Fake(), stock: new Fake(), stockMoves: new Fake(), raw: new Fake(), rawMoves: new Fake(),
-    stones: new Fake(), pieces: new Fake(), products: withDefaults(() => ({ active: true })), categories: new Fake(), transfers: withDefaults(() => ({ status: 'PENDING', history: [] })), counters: new Fake(), huids: withDefaults(() => ({ status: 'IN_STOCK', events: [] })),
+    stones: new Fake(), pieces: new Fake(), products: withDefaults(() => ({ active: true })), categories: new Fake(), transfers: withDefaults(() => ({ status: 'PENDING', history: [] })), counters: new Fake(), huids: withDefaults(() => ({ status: 'IN_STOCK', events: [] })), invoices: new Fake(),
   };
   // MongoDB runs conflicting transactions one after the other: the loser is retried
   const base = fakeConn(...Object.values(db)); let queue: Promise<any> = Promise.resolve();
-  const conn: any = { ...base, transaction: (w: any) => { const r = queue.then(() => base.transaction(w)); queue = r.catch(() => 0); return r; } };
-  const branches: any = { assertAllExist: async () => undefined, findOne: async () => ({ invoicePrefix: 'RNC1', name: 'Main' }) }, customers: any = { findOne: async () => ({ name: 'Anita', mobile: '9811111111' }), names: async () => new Map() };
+  const conn: any = { ...base, collection: (name: string) => (name === 'invoices' ? db.invoices : base.collection()), transaction: (w: any) => { const r = queue.then(() => base.transaction(w)); queue = r.catch(() => 0); return r; } };
+  const branches: any = { names: async () => [{ _id: A, name: 'Main', code: 'A' }, { _id: B, name: 'Second', code: 'B' }], assertAllExist: async () => undefined, findOne: async () => ({ invoicePrefix: 'RNC1', name: 'Main' }) }, customers: any = { findOne: async () => ({ name: 'Anita', mobile: '9811111111' }), names: async () => new Map() };
   const numbering: any = { next: async (_b: string, code: string) => { const c = await db.counters.findOneAndUpdate({ _id: code }, { $inc: { seq: 1 } }, { upsert: true }); return `RNC1-${code}-${c.seq}`; } };
   const rates: any = { currentByKind: async () => ({ GOLD_24K: { ratePerGramPaise: 1_000_000 }, SILVER: { ratePerGramPaise: 10_000 } }), latest: async () => ({ _id: id(), ratePerGramPaise: 900_000, source: 'GLOBAL', at: new Date() }) };
-  const none: any = new Fake(), dayBook: any = { register: () => undefined }, categories: any = { assertPair: async () => undefined };
-  const huid = new S.HuidService(db.huids, db.products, db.stock, conn), inventory = new S.InventoryService(db.stock, db.stockMoves, db.products, conn, branches, huid), raw = new S.RawInventoryService(db.raw, db.rawMoves, conn, branches), products = new S.ProductsService(db.products, db.counters, categories, conn, inventory, huid);
+  const none: any = new Fake(), dayBook: any = { register: () => undefined }, categories: any = { assertPair: async () => undefined, hidden: async () => HIDDEN };
+  const huid = new S.HuidService(db.huids, db.products, db.stock, conn), inventory = new S.InventoryService(db.stock, db.stockMoves, db.products, conn, branches, huid), raw = new S.RawInventoryService(db.raw, db.rawMoves, conn, branches), products = new S.ProductsService(db.products, db.counters, categories, conn, inventory, huid, db.suppliers);
   const suppliers = new S.SuppliersService(db.suppliers, db.supplierLedger, db.purchases, conn, numbering, branches, rates, raw), bulk = new S.BulkService(db.lots, db.lotMoves, db.products, db.categories, conn, inventory, products, numbering, branches);
   (db.stock as any).aggregate = () => ({ session: async () => [{ qty: db.stock.docs.reduce((n, x) => n + Math.max(0, x.qty), 0) }] });       // pieces held in all branches
   const dairy = new S.DairyService(db.schemes, db.dairyPayments, db.dairyLedger, db.counters, none, none, conn, branches, customers); dairy.cashToday = async () => 0;
@@ -45,9 +45,10 @@ export async function makeShop() {
     dayBook: new S.DayBookService(none, none, none, none, none, none, none, db.cash, none, none, numbering, branches, conn), loyalty: new S.LoyaltyService(db.points, db.pointsLedger, db.config, conn), gold: new S.GoldService(db.gold, db.goldLedger, db.counters, none, conn, rates, branches, customers, dairy, accounts),
     diamond: new S.DiamondService(db.stones, db.pieces, db.products, conn, inventory, products, numbering, branches), huid, transfers: new S.TransfersService(db.transfers, db.products, conn, inventory, branches, numbering, huid),
   } as Record<string, any>;
+  services.itemSource = new S.ItemSourceService(db.products, conn, products, inventory, branches, bulk, services.purchases, suppliers, services.transfers);
 
   await db.categories.create([{ _id: new Types.ObjectId(CAT), name: 'Chains', parentId: null, active: true }]);
-  const ids: Record<string, string> = { A, B, CUST, CAT, SUB };
+  const ids: Record<string, string> = { A, B, CUST, CAT, SUB, HIDDEN };
   const add = async (key: string, col: Fake, doc: object) => { ids[key] = String((await col.create(doc))._id); };
   await add('PROD', db.products, { name: 'Chain', sku: 'G-1', metal: 'GOLD', karat: 22, purityPct: 91.6, netMg: 5_000, grossMg: 5_000, categoryId: new Types.ObjectId(CAT) });
   await add('SUP', db.suppliers, { name: 'Bullion House', balancePaise: 50_000_000, goldFineMg: 50_000 });

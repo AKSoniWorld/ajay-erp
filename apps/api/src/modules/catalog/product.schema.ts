@@ -1,6 +1,20 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
+/**
+ * VENDOR: bought (the vendor is in `supplierId`; `purchaseId` when the purchase was entered with it).
+ * BRANCH: came from another branch. With `transferId` that branch is asked to confirm, and its stock goes down then; without, it is only noted.
+ * BULK: one of the pieces of a combined stock lot; pieces and weight were taken out of the lot.
+ */
+export interface ItemOrigin {
+  kind: 'VENDOR' | 'BRANCH' | 'BULK';
+  purchaseId?: Types.ObjectId; purchaseNo?: string;
+  branchId?: Types.ObjectId; productId?: Types.ObjectId; sku?: string; transferId?: Types.ObjectId; transferNo?: string; state?: 'WAITING' | 'CONFIRMED' | 'REJECTED' | 'NOTED'; note?: string;
+  lotId?: Types.ObjectId; lotNo?: string; opId?: string;
+  vendorToo?: boolean;                       // the vendor of the lot or of the other branch's item was taken over
+  by?: string; at?: Date;
+}
+
 @Schema({ timestamps: true })
 export class Product {
   @Prop({ required: true, trim: true, index: true }) name: string;
@@ -24,6 +38,10 @@ export class Product {
   @Prop({ required: true }) qrPayload: string;      // "AJ:<SKU>"
   @Prop({ default: true }) active: boolean;
   @Prop() soldDirectly?: boolean;                   // was not in the system: its details were typed on a bill
+  /** Who made or supplied it (a supplier of the ERP), so that a quality problem can be taken up with him. Optional. */
+  @Prop({ type: Types.ObjectId, index: true }) supplierId?: Types.ObjectId | null;
+  /** Only for an item that was typed on a bill: where its pieces came from. Set by ItemSourceService, which also corrects the stock or the account behind it. */
+  @Prop({ type: Object }) origin?: ItemOrigin;
   @Prop({ type: Types.ObjectId }) createdBy?: Types.ObjectId;
 }
 export type ProductDocument = HydratedDocument<Product>;

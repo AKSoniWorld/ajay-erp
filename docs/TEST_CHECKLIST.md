@@ -29,6 +29,8 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 
 15c. [ ] **Photos**: bill an item that has a photo → the photo is on the line and on the A4 invoice. Take another photo for the same item on the next bill → the new one is printed there, the product keeps its own. Untick the photos → invoice without photos. 80 mm never has photos.
 15d. [ ] **Item not in the system**: as Staff bill a "Test payal", silver, 5 g, with a making charge and a HUID → the bill is finished and prints like any other. As Owner: *Products → Only items typed on a bill* lists it with 0 pieces. Return it → 1 piece, and it can be found while billing.
+15e. [ ] **Its source**: open that item. *Vendor* with *Enter the purchase too* ₹500 → the vendor's cash balance is ₹500 higher and no stock is added. Bill two more such items, once with *Combined stock* → the lot has one piece less; *Take off* → it is back. Once with *Another branch* and its item → the owner of that branch sees the request, presses *Yes, it was our piece* → his stock is one less.
+15f. [ ] **Vendor**: add a product with *Add new vendor* → it is on the product and on the vendor's page. As Staff open the same product → no vendor is shown.
 
 ## C. Customer accounts and dairy
 16. [ ] Receive an **advance** ₹5,000 → receipt prints. Use ₹2,000 of it on a bill → advance tile drops to ₹3,000.
@@ -58,8 +60,8 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 26d. [ ] Offline: bill an item that is not in the system → after the internet is back the bill has a number and the same amount.
 
 ## F. Stock, transfers, suppliers
-27. [ ] **Transfer** 2 chains A → B: Owner creates, approves; A sends (A's stock drops); B receives (B's stock rises). Staff cannot create or approve.
-27a. [ ] **HUID**: give two of three chains a HUID, transfer one of these → the sender chooses the HUID. After *Goods received*, staff at B can choose it on a bill, on the web and on the phone; A no longer sees it.
+27. [ ] **Transfer** 2 chains A → B, without the admin: owner A sends (A's stock drops at once); owner B sees the notice on his home page and accepts (B's stock rises). Send one more and reject it as B with a reason → A's stock is back. Send one more and take it back as A. Staff have no Transfers page.
+27a. [ ] **HUID**: give two of three chains a HUID, transfer one of these → the sender chooses the HUID. After *Accept*, staff at B can choose it on a bill, on the web and on the phone; A no longer sees it.
 28. [ ] **Correct count** on a piece with a reason → shows in Movements.
 29. [ ] **Supplier**: new purchase of the chain with *fine weight* ticked, plus a ₹ making → cash and fine gold owed shown; stock rises. **Pay cash** to settle part of the gold at the market rate → fine owed drops by amount ÷ rate. **Rate cut** converts cash owed to fine. **Give metal** from old-metal stock works only if enough is on hand.
 29a. [ ] **Pay** a supplier by Bank → it is in the day book.

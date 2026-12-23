@@ -33,7 +33,7 @@ Then walk through `docs/TEST_CHECKLIST.md`. A lockfile is not included; `npm ins
 - **Old gold and silver**: fine-weight exchange at the admin-set rate; customer papers show only the amount (and optionally total fine weight).
 - **Dairy savings**: 6/11/12-month schemes, instalments with receipts, bonus rules, use on bills.
 - **Customers**: separate advance, due, dairy, purchase and exchange accounts with statements.
-- **Stock**: ledger-based stock by branch, counts, QR tags (40×25 / 50×25 mm), transfers with approval, dispatch and receipt.
+- **Stock**: ledger-based stock by branch, counts, QR tags (40×25 / 50×25 mm), transfers between branch owners (one sends, the other accepts or rejects), vendor of each product.
 - **Suppliers**: cash and fine gold/silver balances, purchases settled in metal, rate-cut conversions.
 - **Reports**: sales, branch comparison, old metal, dairy, stock movement, ledgers — screen, CSV, PDF — and a head-office overview.
 - **Offline**: keeps selling with no internet; bills sync later with official numbers and a review queue for mismatches.

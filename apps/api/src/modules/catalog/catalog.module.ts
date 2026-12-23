@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { HuidModule } from '../huid/huid.module';
 import { InventoryModule } from '../inventory/inventory.module';
+import { Supplier, SupplierSchema } from '../suppliers/supplier.schema';
 import { CategoriesController } from './categories.controller';
 import { CategoriesService } from './categories.service';
 import { Category, CategorySchema } from './category.schema';
@@ -17,6 +18,7 @@ import { UploadsController } from './uploads.controller';
       { name: Category.name, schema: CategorySchema },
       { name: Product.name, schema: ProductSchema },
       { name: Counter.name, schema: CounterSchema },
+      { name: Supplier.name, schema: SupplierSchema },
     ]),
     InventoryModule, HuidModule,
   ],
