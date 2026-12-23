@@ -34,4 +34,43 @@ const schema = z.object({
   SMS_SENDER_ID: z.string().optional(),
   SMS_SUCCESS_REGEX: z.string().optional(),                                 // response text must match this to count as sent (default: HTTP 2xx)
 });
-export const env = schema.parse(process.env);
+
+/** What each setting has to look like, in the words of the person who fills in the file. The others use zod's own message. */
+const EXPECTED: Record<string, string> = {
+  MONGO_URI: 'the address of the database, for example mongodb://mongo:27017/ajay?replicaSet=rs0',
+  JWT_ACCESS_SECRET: 'your own long random text, at least 16 characters (make one with: openssl rand -base64 48)',
+  ADMIN_MOBILE: 'a 10-digit mobile number without 0, 91 or spaces, for example 9876543210',
+  ADMIN_PASSWORD: 'at least 8 characters long',
+  PUBLIC_WHATSAPP_DEFAULT: 'the number with 91 in front and without + or spaces, for example 919876543210',
+};
+
+/**
+ * A line left empty (`ADMIN_MOBILE=`) counts as not set. So does a line with only a note behind it (`ADMIN_MOBILE=   # your number`):
+ * Docker Compose passes that note on as the value, and a note from the sample file must never become the login secret or a password.
+ */
+const notSet = (v: string | undefined) => v === undefined || /^\s*(#(\s.*)?)?$/s.test(v);
+
+/** Checks the settings. The error names every wrong line in plain words and never repeats a value (it could be a password). */
+export function readEnv(source: Record<string, string | undefined>) {
+  const given = Object.fromEntries(Object.entries(source).filter(([, v]) => !notSet(v)));
+  const r = schema.safeParse(given);
+  if (r.success) return r.data;
+  const wrong = new Map<string, string>();
+  for (const i of r.error.issues) {
+    const name = String(i.path[0]), must = EXPECTED[name];
+    if (wrong.has(name)) continue;
+    if (!(name in given)) wrong.set(name, `${name} is empty or missing.${must ? ` It has to be ${must}.` : ''}`);
+    else if (must) wrong.set(name, `${name} is not right. It has to be ${must}.`);
+    else wrong.set(name, `${name} is not right. ${i.code === 'invalid_type' ? 'It has to be a number.' : i.message}`);
+  }
+  throw new Error([
+    'The ERP cannot start. Please correct these lines in the .env file:',
+    ...[...wrong.values()].map(t => `  - ${t}`),
+    'Then start it again with:  docker compose -f docker-compose.prod.yml up -d api   ("docker restart" does not read the file again)',
+  ].join('\n'));
+}
+
+export const env = (() => {
+  try { return readEnv(process.env); }
+  catch (e) { console.error(`\n${(e as Error).message}\n`); return process.exit(1); }
+})();

@@ -64,11 +64,14 @@ async function request<T>(path: string, opts: Opts, signal?: AbortSignal): Promi
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const body = text ? safeJson(text) : undefined;
-  if (!res.ok) throw new ApiError(res.status, messageOf(body, res.statusText || 'Something went wrong'), body?.code, body);
+  const body = text ? safeJson(text, res) : undefined;
+  if (!res.ok) throw new ApiError(res.status, messageOf(body, notFromErp(res.status)), body?.code, body);
   return body as T;
 }
-const safeJson = (t: string) => { try { return JSON.parse(t); } catch { return { message: t }; } };
+const safeJson = (t: string, res: Response) => { try { return JSON.parse(t); } catch { return { message: res.ok ? t : notFromErp(res.status) }; } };
+/** An error page of the web server in front of the ERP says nothing to the person at the till. */
+const notFromErp = (status: number) => (status >= 502 && status <= 504 ? 'The ERP server is not answering right now. Wait a minute and try again. If it stays like this, the server has to be restarted.'
+  : status === 413 ? 'This file is too large' : `Something went wrong (error ${status})`);
 
 /** Authenticated download (PDF etc.): the browser cannot send our bearer token on a plain link, so fetch it as a blob. */
 export async function apiBlob(path: string, post?: object): Promise<Blob> {
@@ -78,6 +81,6 @@ export async function apiBlob(path: string, post?: object): Promise<Blob> {
   if (res.status === 401 && useAuth.getState().refreshToken) {
     if ((await refreshSession()) === 'ok') res = await call();
   }
-  if (!res.ok) { const t = safeJson(await res.text()); throw new ApiError(res.status, messageOf(t, 'Could not open the file')); }
+  if (!res.ok) { const t = safeJson(await res.text(), res); throw new ApiError(res.status, messageOf(t, 'Could not open the file')); }
   return res.blob();
 }

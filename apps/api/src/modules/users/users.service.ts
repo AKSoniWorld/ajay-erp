@@ -19,8 +19,11 @@ export class UsersService implements OnApplicationBootstrap {
 
   /** Seeds the first ADMIN from env when the users collection is empty. */
   async onApplicationBootstrap() {
-    if (!env.ADMIN_MOBILE || !env.ADMIN_PASSWORD) return;
     if ((await this.model.countDocuments()) > 0) return;
+    if (!env.ADMIN_MOBILE || !env.ADMIN_PASSWORD) {
+      this.log.warn('Nobody can sign in yet: there are no users. Fill in ADMIN_MOBILE and ADMIN_PASSWORD in the .env file and start the ERP again.');
+      return;
+    }
     await this.model.create({
       name: env.ADMIN_NAME, mobile: env.ADMIN_MOBILE, role: 'ADMIN', branchIds: [],
       passwordHash: await argon2.hash(env.ADMIN_PASSWORD),

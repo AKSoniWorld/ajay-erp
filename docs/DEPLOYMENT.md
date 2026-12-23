@@ -22,6 +22,9 @@ docker compose -f docker-compose.prod.yml ps       # mongo, api, caddy, backup s
 curl https://erp.yourshop.in/health                # {"status":"ok","db":"up",…}
 ```
 Generate the secret with `openssl rand -base64 48`. The first admin is created from `ADMIN_MOBILE` / `ADMIN_PASSWORD` when the users collection is empty.
+
+**After every change in `.env`** run `docker compose -f docker-compose.prod.yml up -d api` (`docker restart` does not read the file again). Optional lines may stay empty. Write notes on their own line: behind an empty value (`NAME=   # note`) Docker takes the note as the value. If the app says "The ERP server is not answering", look at `docker compose -f docker-compose.prod.yml logs --tail 30 api`: a wrong line in `.env` is named there in plain words.
+
 When the web app exists: `docker compose -f docker-compose.prod.yml --profile web up -d --build`.
 
 ## 3. First-day checklist (in the app / API)
