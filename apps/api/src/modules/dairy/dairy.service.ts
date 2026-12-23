@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 //import { CASH_LIMIT_PAISE } from '../../common/constants';
 import { escapeRegex } from '../../common/dto/page-query.dto';
 import { formatINR } from '../../common/utils/money';
+import { once, saveOnce } from '../../common/utils/once';
 import { isoDate, istDayStart } from '../../common/utils/time';
 import { dairyStatusFromPaid } from '../../engines/dairy.engine';
 import { financialYearCode } from '../../engines/numbering';
@@ -17,6 +18,9 @@ import { CollectDto, CreateSchemeDto, DairyQueryDto, DairyUseDto, ManualAdjustDt
 import { DairyLedger, DairyPayment, DairyScheme } from './dairy.schema';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
+
+/** savedEarlierAt is set when this was a repeat of an instalment that is already in the books: nothing was recorded now. */
+interface Collected { receiptNo: string; payment: any; scheme: any; savedEarlierAt?: Date }
 
 @Injectable()
 export class DairyService {
@@ -55,9 +59,9 @@ export class DairyService {
     this.assertBranch(user, s.branchId);
     return s;
   }
-  private async nextNo(branchId: any, kind: 'DY' | 'DR', session?: ClientSession) {
+  private async nextNo(branchId: any, kind: 'DY' | 'DR', session?: ClientSession, date = new Date()) {
     const branch = await this.branches.findOne(String(branchId));
-    const fy = financialYearCode();
+    const fy = financialYearCode(date);
     const c = await this.counters.findOneAndUpdate({ _id: `${kind}:${branchId}:${fy}` }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
     return `${branch.invoicePrefix}-${kind}-${fy}-${String(c.seq).padStart(6, '0')}`;
   }
@@ -87,13 +91,15 @@ export class DairyService {
     if (user.role !== 'ADMIN' && !user.branchIds.includes(dto.branchId)) throw new NotFoundException('Branch not found');
     await this.branches.assertAllExist([dto.branchId]);
     await this.customers.findOne(dto.customerId);
-    const schemeNo = await this.nextNo(dto.branchId, 'DY');
-    const s = await this.schemes.create({
-      schemeNo, customerId: oid(dto.customerId), branchId: oid(dto.branchId), startDate: dto.startDate,
-      monthlyPaise: dto.monthlyPaise, durationMonths: dto.durationMonths, schemeType: dto.type,
-      bonusInstallments: dto.type === 'BONUS' ? dto.bonusInstallments ?? 1 : 0, createdBy: oid(user.id),
+    return saveOnce(this.conn, 'dairy-scheme', dto, async session => {
+      const schemeNo = await this.nextNo(dto.branchId, 'DY', session);
+      const [s] = await this.schemes.create([{
+        schemeNo, customerId: oid(dto.customerId), branchId: oid(dto.branchId), startDate: dto.startDate,
+        monthlyPaise: dto.monthlyPaise, durationMonths: dto.durationMonths, schemeType: dto.type,
+        bonusInstallments: dto.type === 'BONUS' ? dto.bonusInstallments ?? 1 : 0, createdBy: oid(user.id),
+      }], { session });
+      return this.view(s);
     });
-    return this.view(s);
   }
 
   async list(q: DairyQueryDto, user: AuthUser) {
@@ -119,9 +125,19 @@ export class DairyService {
   }
 
   // ---------- monthly collection ----------
-  /** Atomic: guard against over-collection → receipt number → payment → ledger (→ bonus on completion). */
-  collect(id: string, dto: CollectDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+  /** The answer for an instalment that is already saved, or null. The same id with other details is a mix-up, so it is refused. */
+  private async earlier(id: string, dto: CollectDto, user: AuthUser, requestId: string) {
+    const p = await this.payments.findOne({ requestId }).lean();
+    if (!p) return null;
+    if (String(p.schemeId) !== id || p.amountPaise !== dto.amountPaise || p.mode !== dto.mode)
+      throw new ConflictException({ code: 'ALREADY_SAVED', message: `Already saved as receipt ${p.receiptNo}: ${formatINR(p.amountPaise)}, ${p.mode}. Nothing was recorded now. Close this and start again for another instalment.` });
+    return { receiptNo: p.receiptNo, payment: p as any, scheme: this.view(await this.load(id, user)), savedEarlierAt: p.at as Date | undefined };
+  }
+
+  /** Atomic: guard against over-collection → receipt number → payment → ledger (→ bonus on completion). Once per requestId. */
+  /** `offline`: an instalment taken while the shop had no internet. It counts for the day it was taken, and keeps the number on the customer's slip. */
+  collect(id: string, dto: CollectDto, user: AuthUser, offline?: { at: Date; provisionalNo?: string }): Promise<Collected> {
+    return once<Collected>(dto.requestId, r => this.earlier(id, dto, user, r), () => this.conn.transaction(async session => {
       const s = await this.load(id, user, session);
       if (dto.amountPaise % s.monthlyPaise !== 0)
         throw new BadRequestException(`Amount must be a whole number of installments of ${formatINR(s.monthlyPaise)}`);
@@ -133,11 +149,12 @@ export class DairyService {
         { $inc: { paidPaise: dto.amountPaise, balancePaise: dto.amountPaise } }, { new: true, session });
       if (!upd) throw new BadRequestException('Payment exceeds the remaining installments of this scheme');
 
-      const receiptNo = await this.nextNo(s.branchId, 'DR', session);
+      const receiptNo = await this.nextNo(s.branchId, 'DR', session, offline?.at);
       const paidMonthsAfter = Math.floor(upd.paidPaise / s.monthlyPaise);
       const [pay] = await this.payments.create([{
         schemeId: s._id, customerId: s.customerId, branchId: s.branchId, amountPaise: dto.amountPaise, mode: dto.mode,
-        ref: dto.ref, monthsCovered: months, receiptNo, paidMonthsAfter, paidPaiseAfter: upd.paidPaise, collectedBy: oid(user.id),
+        ref: dto.ref, monthsCovered: months, receiptNo, paidMonthsAfter, paidPaiseAfter: upd.paidPaise, requestId: dto.requestId, collectedBy: oid(user.id),
+        ...(offline && { at: offline.at, provisionalNo: offline.provisionalNo }),
       }], { session });
       await this.ledger.create([{ schemeId: s._id, direction: 'CREDIT', kind: 'PAYMENT', amountPaise: dto.amountPaise,
         paymentId: pay._id, balanceAfter: upd.balancePaise, createdBy: oid(user.id) }], { session });
@@ -154,7 +171,7 @@ export class DairyService {
         }
       }
       return { receiptNo, payment: pay, scheme: this.view(latest) };
-    });
+    }));
   }
 
   /** Customer-safe receipt: amounts and instalment counts only. */
@@ -267,7 +284,7 @@ export class DairyService {
 
   // ---------- admin correction ----------
   manualAdjust(dto: ManualAdjustDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'dairy-adjust', dto, async session => {
       const s = await this.schemes.findById(dto.schemeId).session(session);
       if (!s) throw new NotFoundException('Scheme not found');
       const credit = dto.type === 'CREDIT';

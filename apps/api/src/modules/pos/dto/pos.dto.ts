@@ -1,4 +1,4 @@
-﻿import { Type } from 'class-transformer';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDate, IsIn, IsInt, IsMongoId, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min,
   MinLength, Validate, ValidateNested, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments,
@@ -7,6 +7,7 @@ import { PageQueryDto } from '../../../common/dto/page-query.dto';
 import { DairyUseDto } from '../../dairy/dto/dairy.dto';
 import { GoldUseDto } from '../../gold/dto/gold.dto';
 import { ExchangeItemDto } from '../../exchange/dto/exchange.dto';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 @ValidatorConstraint({ name: 'makingChargePair', async: false })
 class MakingChargePairConstraint implements ValidatorConstraintInterface {
@@ -86,7 +87,7 @@ export class UpdateDraftDto {
 }
 
 export class PaymentDto {
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(PAY_MODES as unknown as string[]) mode: PayMode;
   @IsInt() @Min(1) amountPaise: number;
   @IsOptional() @IsString() @MaxLength(60) ref?: string;
 }
@@ -101,9 +102,24 @@ export class CancelDto {
   @IsString() @MinLength(3) reason: string;
 }
 
-export class CreditNoteDto {
-  @IsString() @MinLength(3) reason: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => PaymentDto) refunds: PaymentDto[];
+/** An item that came back. `huids`: which pieces, when only some of them came back. */
+export class ReturnLineDto {
+  @IsMongoId() productId: string;
+  @IsInt() @Min(1) @Max(100) qty: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @Matches(/^[A-Za-z0-9]{6}$/, { each: true, message: 'Each HUID must be 6 letters/digits' }) huids?: string[];
+}
+/** What a return would come to. Without `lines`: everything that is still with the customer. */
+export class ReturnQuoteDto {
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => ReturnLineDto) lines?: ReturnLineDto[];
+}
+export class CreditNoteDto extends ReturnQuoteDto {
+  @IsString() @MinLength(3) @MaxLength(300) reason: string;
+  /** Money paid back now. */
+  @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PaymentDto) refunds: PaymentDto[];
+  /** The part that is kept as the customer's advance, and the part that is taken off what he owes. */
+  @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) advancePaise?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) duePaise?: number;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same credit note
 }
 
 export class SearchQueryDto {

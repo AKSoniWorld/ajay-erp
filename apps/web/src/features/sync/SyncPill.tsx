@@ -12,6 +12,7 @@ export function SyncPill() {
       {counts.pending > 0 && <span className="rounded bg-gold-wash px-1.5 text-gold-deep">{counts.pending} waiting</span>}
       {counts.review > 0 && <span className="rounded bg-gold-wash px-1.5 text-warn">{counts.review} to review</span>}
       {counts.failed > 0 && <span className="rounded bg-gold-wash px-1.5 text-danger">{counts.failed} failed</span>}
+      {counts.unsure > 0 && <span className="rounded bg-gold-wash px-1.5 text-warn">{counts.unsure} to check</span>}
     </Link>
   );
 }

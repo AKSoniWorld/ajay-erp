@@ -10,9 +10,12 @@ import { useActiveBranch } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureEntry, UnsureWindow } from '@/components/ui/UnsureEntry';
+import { PayModeOptions } from '@/components/ui/PayMode';
 import { CustomerPicker } from '@/features/pos/CustomerPicker';
 import { num, type CustomerLite } from '@/features/pos/types';
 import { mgOf } from '@/features/suppliers/bits';
+import { useSaveOnce } from '@/offline/saveOnce';
 
 const STATUS: Record<string, string> = { ACTIVE: 'Running', CLOSED: 'Closed', DEFAULTED: 'Defaulted' };
 
@@ -51,8 +54,9 @@ function NewLoan({ onClose, onDone }: { onClose: () => void; onDone: (l: any) =>
   const total = items.reduce((s, i) => s + rupeesToPaise(num(i.value)), 0), p = rupeesToPaise(num(principal)), maxLtv = Math.floor(total * 0.75);
   const body = () => ({ customerId: cust!._id, branchId: branch!._id, principalPaise: p, ratePctPerMonth: num(rate), tenureMonths: Math.round(num(months)) || 12, startDate: start, mode, ...(note && { note }), ...(ack && { acknowledgeCashLimit: true }),
     items: items.map(i => ({ description: i.description.trim(), metal: i.metal, ...(i.metal === 'GOLD' ? { karat: Number(i.karat) } : { purityPct: num(i.purity) }), grossMg: mgOf(i.gross), netMg: mgOf(i.net || i.gross), valuePaise: rupeesToPaise(num(i.value)) })) });
-  const save = useMutation({ mutationFn: () => api<any>('/loans', { body: body() }), onSuccess: onDone, onError: e => { if (e instanceof ApiError && e.code === 'CASH_LIMIT') setNeedAck(true); } });
+  const save = useSaveOnce({ path: '/loans', body, text: () => `Loan to ${cust!.name}: ${formatINR(p)} (${mode})`, onSuccess: onDone, onError: e => { if (e instanceof ApiError && e.code === 'CASH_LIMIT') setNeedAck(true); } });
   const ok = !!cust && !!branch && p >= 100 && items.every(i => i.description.trim().length >= 2 && mgOf(i.gross) >= 1 && num(i.value) > 0) && (!needAck || ack);
+  if (save.unsure) return <UnsureWindow title="New loan" u={save.unsure} onClose={onClose} />;
   return (
     <Modal title="New loan" onClose={onClose}>
       <Field label="Customer"><CustomerPicker value={cust} onChange={setCust} /></Field>
@@ -69,7 +73,7 @@ function NewLoan({ onClose, onDone }: { onClose: () => void; onDone: (l: any) =>
         <button className="text-sm underline" onClick={() => setItems(r => [...r, blankItem()])}>+ Another item</button></div>
       <p className="text-sm text-muted">Pledged value {formatINR(total)} · most that can be lent (75%) {formatINR(maxLtv)}</p>
       <div className="grid grid-cols-3 gap-3"><Field label="Amount lent (₹)"><Input inputMode="decimal" value={principal} onChange={e => setPrincipal(e.target.value)} /></Field><Field label="Interest % / month"><Input inputMode="decimal" value={rate} onChange={e => setRate(e.target.value)} /></Field><Field label="Months"><Input inputMode="numeric" value={months} onChange={e => setMonths(e.target.value.replace(/\D/g, ''))} /></Field></div>
-      <div className="grid grid-cols-2 gap-3"><Field label="Paid out by"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="UPI">UPI / bank</option><option value="CARD">Card</option><option value="CASH">Cash</option></select></Field><Field label="Date"><Input type="date" value={start} max={todayIST()} onChange={e => setStart(e.target.value)} /></Field></div>
+      <div className="grid grid-cols-2 gap-3"><Field label="Paid out by"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><PayModeOptions /></select></Field><Field label="Date"><Input type="date" value={start} max={todayIST()} onChange={e => setStart(e.target.value)} /></Field></div>
       {needAck && <label className="flex items-start gap-2 text-sm text-warn"><input type="checkbox" className="mt-1" checked={ack} onChange={e => setAck(e.target.checked)} />This is a large cash loan. Tick to confirm you have checked it is allowed.</label>}
       {save.error && !needAck && <p className="text-sm text-danger" role="alert">{(save.error as Error).message}</p>}
       <Button variant="primary" className="w-full" busy={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Give the loan</Button>
@@ -81,7 +85,8 @@ function LoanDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
   const q = useQuery({ queryKey: ['loan', id], queryFn: () => api<any>(`/loans/${id}`) });
   const [interest, setInterest] = useState(''), [principal, setPrincipal] = useState(''), [mode, setMode] = useState('CASH'), [reason, setReason] = useState(''), [def, setDef] = useState(false);
   const refresh = () => { qc.invalidateQueries({ queryKey: ['loan', id] }); qc.invalidateQueries({ queryKey: ['daybook'] }); onChanged(); setInterest(''); setPrincipal(''); };
-  const pay = useMutation({ mutationFn: () => api(`/loans/${id}/pay`, { body: { interestPaise: rupeesToPaise(num(interest)), principalPaise: rupeesToPaise(num(principal)), mode } }), onSuccess: refresh });
+  const pay = useSaveOnce({ path: `/loans/${id}/pay`, body: () => ({ interestPaise: rupeesToPaise(num(interest)), principalPaise: rupeesToPaise(num(principal)), mode }),
+    text: () => `Loan payment: ${formatINR(rupeesToPaise(num(interest)))} interest and ${formatINR(rupeesToPaise(num(principal)))} principal (${mode})`, onSuccess: refresh });
   const release = useMutation({ mutationFn: () => api(`/loans/${id}/release`, { body: {} }), onSuccess: refresh });
   const markDefault = useMutation({ mutationFn: () => api(`/loans/${id}/default`, { body: { reason } }), onSuccess: () => { setDef(false); refresh(); } });
   const l = q.data;
@@ -97,11 +102,12 @@ function LoanDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
       </div>
       <p className="text-sm">To close today: <b className="num">{formatINR(l.totalToClosePaise)}</b></p>
       <div className="text-sm"><div className="font-medium">Pledged items</div><ul className="mt-1 space-y-1 text-muted">{l.items.map((i: any, n: number) => <li key={n}>{i.description} — {i.metal === 'GOLD' ? `${i.karat ?? ''}K gold` : 'silver'}, net {grams(i.netMg)}, valued {formatINR(i.valuePaise)}</li>)}</ul></div>
-      {open && canManage && (
+      {pay.unsure && canManage && <div className="rounded border border-line p-3"><UnsureEntry u={pay.unsure} /></div>}
+      {open && canManage && !pay.unsure && (
         <div className="space-y-2 rounded border border-line p-3">
           <div className="text-sm font-medium">Collect payment</div>
           <div className="grid grid-cols-3 gap-2"><Field label="Interest ₹"><Input inputMode="decimal" value={interest} onChange={e => setInterest(e.target.value)} placeholder={(l.interestDuePaise / 100).toString()} /></Field><Field label="Principal ₹"><Input inputMode="decimal" value={principal} onChange={e => setPrincipal(e.target.value)} /></Field>
-            <Field label="By"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="CARD">Card</option></select></Field></div>
+            <Field label="By"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><PayModeOptions /></select></Field></div>
           {pay.error && <p className="text-sm text-danger" role="alert">{(pay.error as Error).message}</p>}
           <div className="flex flex-wrap gap-2"><Button variant="primary" busy={pay.isPending} disabled={num(interest) + num(principal) <= 0} onClick={() => pay.mutate()}>Save payment</Button>
             <Button busy={release.isPending} onClick={() => release.mutate()}>Release the items</Button>{admin && l.status === 'ACTIVE' && <Button variant="ghost" onClick={() => setDef(true)}>Mark defaulted</Button>}<Button variant="ghost" onClick={() => openPdf(`/loans/${id}/receipt/pdf`)}>Pledge slip</Button></div>

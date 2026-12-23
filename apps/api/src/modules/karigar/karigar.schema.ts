@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { appendOnly } from '../../common/utils/append-only';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 /** A karigar (goldsmith / craftsman). Balances are an atomic cache of the ledger. */
 @Schema({ timestamps: true, versionKey: false })
@@ -53,7 +54,7 @@ export class KarigarLedger {
   @Prop() netMg?: number;                    // weight of the metal / finished goods in this entry (positive)
   @Prop({ default: 0 }) fineMg: number;      // effect on what the karigar holds: ISSUE +, RECEIPT −, RETURN −
   @Prop({ default: 0 }) cashPaise: number;   // effect on labour owed: RECEIPT + (labour), PAYMENT −
-  @Prop({ enum: ['CASH', 'UPI', 'CARD'] }) mode?: 'CASH' | 'UPI' | 'CARD';
+  @Prop({ enum: PAY_MODES }) mode?: PayMode;
   @Prop() voucherNo?: string;
   @Prop() lotNo?: string;                    // RECEIPT: combined stock created from the finished goods
   @Prop() note?: string;

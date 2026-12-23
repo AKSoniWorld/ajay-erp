@@ -1,64 +1,74 @@
-import { beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it } from '@jest/globals';
 import { randomUUID } from 'crypto';
 import { Types } from 'mongoose';
-import { AuthUser, buildOfflineSalePayload, LEGACY_TAXMODE_ERROR, stripTaxMode } from '@ajay/shared';
-import { Fake } from './helpers/fake-collection';
+import { buildOfflineSalePayload, LEGACY_TAXMODE_ERROR, manualRateTooFar } from '@ajay/shared';
+import { billing, CUST, person, PLAIN, PROD, REG, TYPED, UNREG, WITH_GST } from './helpers/billing';
 
 /**
- * Regression: the till used to put `taxMode` on every offline bill, and the server refuses a bill that names one
- * (a device must not choose how a sale is taxed), so every offline sale failed to sync.
+ * A bill saved offline must reach the books exactly as the customer was billed: GST or without GST, and with a rate typed for that bill.
+ * Regression: the server used to refuse a bill that named a tax mode, and silently dropped a typed rate, so the bill went to review.
  */
-let SyncService: any;
-beforeAll(async () => {
-  Object.assign(process.env, { NODE_ENV: 'test', MONGO_URI: 'mongodb://unused/test', JWT_ACCESS_SECRET: 'test-secret-test-secret' });
-  ({ SyncService } = await import('../src/modules/sync/sync.service'));
-});
-const A = new Types.ObjectId().toHexString(), CUST = new Types.ObjectId().toHexString(), PROD = new Types.ObjectId().toHexString();
-const staff: AuthUser = { id: new Types.ObjectId().toHexString(), name: 'Staff', role: 'STAFF', branchIds: [A] };
-let ops: Fake, drafts: any[], svc: any;
-beforeEach(() => {
-  ops = new Fake(); drafts = [];
-  const pos: any = {
-    createDraft: async (dto: any) => { drafts.push(dto); return { _id: new Types.ObjectId(), totals: { finalPayable: 7_500_000 } }; },
-    finalize: async () => ({ number: 'RNC1-2627-000001', negativeStock: false }),
-  };
-  const customers: any = { upsertByMobile: async () => ({ customer: { _id: new Types.ObjectId(CUST) } }) };
-  const none: any = new Fake();
-  svc = new SyncService(ops as any, none, none, none, none, none, pos, {} as any, customers, {} as any);
-});
+const staff = person('STAFF'), owner = person('OWNER');
+let b: Awaited<ReturnType<typeof billing>>;
+beforeEach(async () => { b = await billing(); });
 
-const till = (o: any = {}) => buildOfflineSalePayload({ branchId: A, customer: { _id: CUST, name: 'Anita', mobile: '9811111111' }, lines: [{ productId: PROD, qty: 1 }], payments: [{ mode: 'CASH', amountPaise: 7_500_000 }],
-  payablePaise: 7_500_000, offlineAt: new Date().toISOString(), provisionalNo: 'T-0001', ...o });
-const push = async (payload: any, clientUuid = randomUUID()) => (await svc.push(staff, { deviceId: 'device-1', ops: [{ clientUuid, type: 'SALE', payload }] })).results[0];
+const till = (payablePaise: number, o: any = {}): Record<string, any> => buildOfflineSalePayload({ branchId: REG, customer: { _id: CUST, name: 'Anita', mobile: '9811111111' }, lines: [{ productId: PROD, qty: 1 }], taxMode: 'GST',
+  payments: [{ mode: 'CASH', amountPaise: payablePaise }], payablePaise, offlineAt: new Date().toISOString(), provisionalNo: 'T-0001', ...o });
+const push = async (payload: any, u = staff, clientUuid: string = randomUUID()) => (await b.sync.push(u, { deviceId: 'device-1', ops: [{ clientUuid, type: 'SALE', payload }] })).results[0];
 
 describe('the bill the till saves offline', () => {
-  it('never names a tax mode, in any shape of bill', () => {
-    const shapes = [till(), till({ customer: { name: 'New', mobile: '9822222222', isNew: true } }), till({ exchanges: [{ metal: 'GOLD', grossMg: 5000, lessMg: 0, purityPct: 91.6 }], discountPaise: 50_000, rateOverrides: { GOLD_22K: 690_000 }, allowDue: true })];
-    for (const p of shapes) expect(Object.prototype.hasOwnProperty.call(p, 'taxMode')).toBe(false);
-    expect(shapes[1]).toMatchObject({ customer: { name: 'New', mobile: '9822222222' } }); expect(shapes[1]).not.toHaveProperty('customerId');
-    expect(shapes[2]).toMatchObject({ discountPaise: 50_000, rateOverrides: { GOLD_22K: 690_000 }, allowDue: true });
-    expect(till()).not.toHaveProperty('discountPaise');                                          // empty extras are left out
-  });
-  it('is accepted by the server: it is priced with the branch\'s tax mode and applied', async () => {
-    const r = await push(till());
-    expect(r).toMatchObject({ status: 'APPLIED', invoiceNumber: 'RNC1-2627-000001' });
-    expect(drafts[0].taxMode).toBeUndefined();                                                   // the server chooses from the branch
-    const r2 = await push(till({ customer: { name: 'New', mobile: '9822222222', isNew: true } }));
-    expect(r2.status).toBe('APPLIED');
+  it('names the tax mode and a typed rate, and leaves empty extras out', () => {
+    expect(till(WITH_GST)).toMatchObject({ taxMode: 'GST', customerId: CUST }); expect(till(WITH_GST)).not.toHaveProperty('rateOverrides'); expect(till(WITH_GST)).not.toHaveProperty('discountPaise');
+    const p = till(1, { taxMode: 'NON_GST', customer: { name: 'New', mobile: '9822222222', isNew: true }, rateOverrides: { GOLD_22K: 690_000 }, discountPaise: 50_000, allowDue: true });
+    expect(p).toMatchObject({ taxMode: 'NON_GST', customer: { name: 'New', mobile: '9822222222' }, rateOverrides: { GOLD_22K: 690_000 }, discountPaise: 50_000, allowDue: true }); expect(p).not.toHaveProperty('customerId');
   });
 });
 
-describe('bills saved by the older till', () => {
-  it('are refused for naming a tax mode (the server rule stays)', async () => {
-    const r = await push({ ...till(), taxMode: 'GST' });
-    expect(r.status).toBe('FAILED'); expect(r.error).toMatch(LEGACY_TAXMODE_ERROR); expect(drafts).toHaveLength(0);
+describe('tax mode of a bill sent later', () => {
+  it('GST and without GST both go through in a registered branch', async () => {
+    expect(await push(till(WITH_GST))).toMatchObject({ status: 'APPLIED' });
+    expect(await push(till(PLAIN, { taxMode: 'NON_GST' }))).toMatchObject({ status: 'APPLIED' });
+    expect(b.invoices.docs.map(i => [i.status, i.taxMode, i.totals.gst, i.totals.finalPayable])).toEqual([['FINAL', 'GST', 225_000, WITH_GST], ['FINAL', 'NON_GST', 0, PLAIN]]);
+    expect(b.invoices.docs[1].number).toContain('-BS-');                                                        // its own bill of supply series
   });
-  it('are repaired by dropping the field and re-sending with the same id: applied once, nothing lost', async () => {
-    const id = randomUUID(), legacy: Record<string, any> = { ...till(), taxMode: 'NON_GST' };
-    expect((await push(legacy, id)).status).toBe('FAILED');
-    const fixed: Record<string, any> = stripTaxMode(legacy); expect(fixed).not.toHaveProperty('taxMode'); expect(fixed.lines).toEqual(legacy.lines); expect(fixed.provisionalNo).toBe('T-0001');
-    const again = await push(fixed, id); expect(again).toMatchObject({ status: 'APPLIED' });
-    const third = await push(fixed, id); expect(third.invoiceNumber).toBe(again.invoiceNumber); expect(drafts).toHaveLength(1);        // a repeat never double-applies
+  it('an unregistered branch still cannot charge GST', async () => {
+    const r = await push(till(WITH_GST, { branchId: UNREG }));
+    expect(r.status).toBe('FAILED'); expect(r.error).toMatch(/unregistered branch/); expect(b.invoices.docs).toHaveLength(0);
+    expect((await push(till(PLAIN, { branchId: UNREG, taxMode: 'NON_GST' }))).status).toBe('APPLIED');
   });
-  it('stripTaxMode leaves a clean payload untouched', () => { const p = till(); expect(stripTaxMode(p)).toBe(p); });
+  it('a bill that names none (an older till) is taxed by the branch, and an unknown one is refused', async () => {
+    const { taxMode: _none, ...old } = till(WITH_GST); expect((await push(old)).status).toBe('APPLIED'); expect(b.invoices.docs[0].taxMode).toBe('GST');
+    expect((await push({ ...old, taxMode: 'HALF' })).status).toBe('FAILED');
+  });
+  it('a bill an older server refused is accepted when sent again, once', async () => {
+    const id = randomUUID(), payload = till(PLAIN, { taxMode: 'NON_GST' });
+    await b.ops.create({ clientUuid: id, userId: new Types.ObjectId(staff.id), status: 'FAILED', error: 'taxMode should not exist', payload });
+    expect(LEGACY_TAXMODE_ERROR.test(b.ops.docs[0].error)).toBe(true);
+    const first = await push(payload, staff, id), again = await push(payload, staff, id);
+    expect(first.status).toBe('APPLIED'); expect(again.invoiceNumber).toBe(first.invoiceNumber); expect(b.invoices.docs).toHaveLength(1);
+  });
+});
+
+describe('rate typed for a bill sent later', () => {
+  const typed = (o: any = {}) => till(TYPED, { rateOverrides: { GOLD_22K: 690_000 }, ...o });
+  it('the owner\'s rate is kept, not sent to review', async () => {
+    expect(await push(typed(), owner)).toMatchObject({ status: 'APPLIED' });
+    expect(b.invoices.docs[0].rates.GOLD_22K).toMatchObject({ ratePerGramPaise: 690_000, source: 'MANUAL', baseRatePerGramPaise: 700_000, overriddenBy: owner.id });
+    expect(b.invoices.docs[0].totals.finalPayable).toBe(TYPED);
+  });
+  it('works together with a bill without GST', async () => {
+    expect(await push(typed({ taxMode: 'NON_GST', payablePaise: 7_400_000, payments: [{ mode: 'CASH', amountPaise: 7_400_000 }] }), owner)).toMatchObject({ status: 'APPLIED' });
+  });
+  it('staff still cannot type a rate', async () => {
+    const r = await push(typed(), staff); expect(r.status).toBe('FAILED'); expect(r.error).toMatch(/not allowed to change the metal rate/);
+  });
+  it('is checked against the shop\'s rate at the time of the sale, not today\'s', async () => {
+    const soldAt = new Date(Date.now() - 60_000).toISOString();
+    b.rateRows.push({ _id: new Types.ObjectId(), metal: 'GOLD', karat: 22, kind: 'SALE', ratePerGramPaise: 1_000_000, at: new Date(Date.now() - 30_000) });
+    expect((await push(typed({ offlineAt: soldAt }), owner)).status).toBe('APPLIED');                         // 690 is near 700, far from 1,000
+    expect((await push(typed(), owner)).error).toMatch(/more than 25%/);
+  });
+  it('the till and the server share one limit: 25% is allowed, more is not', () => {
+    expect(manualRateTooFar(875_000, 700_000)).toBe(false); expect(manualRateTooFar(875_001, 700_000)).toBe(true); expect(manualRateTooFar(524_999, 700_000)).toBe(true);
+  });
 });

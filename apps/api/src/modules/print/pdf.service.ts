@@ -8,9 +8,12 @@ import { buildInvoiceDoc, buildReceiptDoc, Paper, ReceiptData } from './docs';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PdfPrinter = require('pdfmake');
 
+/** Fira Sans (free, SIL Open Font License) comes with the server, so the ₹ sign prints also where no fonts can be installed. Same place from src/ and from dist/. */
+const OWN_FONTS = join(__dirname, '../../../assets/fonts');
+
 /**
- * Uses Noto Sans when found (has the ₹ glyph). If the font files are missing it falls back to the built-in
- * Helvetica and prints "Rs." — documents always render; install fonts-noto-core on the server to get ₹.
+ * Uses Noto Sans when it is installed on the server, else the Fira Sans that comes with the program: both have the ₹ sign.
+ * If even those files are missing it falls back to the built-in Helvetica and prints "Rs.": documents always render.
  */
 @Injectable()
 export class PdfService {
@@ -20,13 +23,13 @@ export class PdfService {
   private printer: any;
 
   constructor() {
-    const regular = join(env.PDF_FONT_DIR, 'NotoSans-Regular.ttf'), bold = join(env.PDF_FONT_DIR, 'NotoSans-Bold.ttf');
-    const noto = existsSync(regular) && existsSync(bold);
-    this.font = noto ? 'NotoSans' : 'Helvetica';
-    this.symbol = noto ? '₹' : 'Rs.';
-    if (!noto) this.log.warn(`Noto Sans not found in ${env.PDF_FONT_DIR}; PDFs will show "Rs." instead of ₹`);
-    this.printer = new PdfPrinter(noto
-      ? { NotoSans: { normal: regular, bold, italics: regular, bolditalics: bold } }
+    const found = [{ name: 'NotoSans', dir: env.PDF_FONT_DIR }, { name: 'FiraSans', dir: OWN_FONTS }].map(f => ({ name: f.name, regular: join(f.dir, `${f.name}-Regular.ttf`), bold: join(f.dir, `${f.name}-Bold.ttf`) }))
+      .find(f => existsSync(f.regular) && existsSync(f.bold));
+    this.font = found?.name ?? 'Helvetica';
+    this.symbol = found ? '₹' : 'Rs.';
+    if (!found) this.log.warn(`No font files in ${env.PDF_FONT_DIR} or ${OWN_FONTS}; PDFs will show "Rs." instead of ₹`);
+    this.printer = new PdfPrinter(found
+      ? { [found.name]: { normal: found.regular, bold: found.bold, italics: found.regular, bolditalics: found.bold } }
       : { Helvetica: { normal: 'Helvetica', bold: 'Helvetica-Bold', italics: 'Helvetica-Oblique', bolditalics: 'Helvetica-BoldOblique' } });
   }
 

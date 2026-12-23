@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { BulkService, fineMgOf, lotPurity } from '../bulk/bulk.service';
 import { DayBookService } from '../daybook/daybook.service';
@@ -74,7 +75,7 @@ export class KarigarService implements OnModuleInit {
     this.assertBranch(user, dto.branchId); await this.branches.assertAllExist([dto.branchId]);
     const k = await this.karigars.findById(dto.karigarId).lean();
     if (!k || !k.active) throw new BadRequestException('Karigar not found or inactive');
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'karigar-job', dto, async session => {
       const jobNo = await this.numbering.next(dto.branchId, 'KJ', session);
       const [job] = await this.jobs.create([{ jobNo, karigarId: k._id, branchId: oid(dto.branchId), description: dto.description, dueDate: dto.dueDate, status: 'OPEN', createdBy: oid(user.id) }], { session });
       return job;
@@ -115,7 +116,7 @@ export class KarigarService implements OnModuleInit {
 
   /** Metal given to the karigar. */
   issue(jobId: string, dto: IssueMetalDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `karigar-issue:${jobId}`, dto, async session => {
       const j = await this.openJob(jobId, user, session), { purity, fineMg } = this.fineOf(dto);
       if (dto.fromRawStock) await this.raw.move({ branchId: String(j.branchId), metal: dto.metal, type: 'MELT_OUT', netMg: -dto.netMg, fineMg: -fineMg, refType: 'KARIGAR', refId: String(j._id), note: `Issued to karigar for ${j.jobNo}`, actorId: user.id }, session);
       await this.apply(j, { kind: 'ISSUE', metal: dto.metal, purityPct: purity, netMg: dto.netMg, fineMg, cashPaise: 0, note: dto.note }, user, session);
@@ -125,7 +126,7 @@ export class KarigarService implements OnModuleInit {
 
   /** Finished goods back (+ labour). With createLot they become a combined stock lot at the branch. */
   async receive(jobId: string, dto: ReceiveGoodsDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `karigar-receive:${jobId}`, dto, async session => {
       const j = await this.openJob(jobId, user, session), { purity, fineMg } = this.fineOf(dto);
       // finished goods always enter the branch's stock (as a combined lot to be itemised): they leave the karigar's stock and appear in the shop's in the same step
       const lot = await this.bulk.createLot({ branchId: String(j.branchId), metal: dto.metal, karat: dto.metal === 'GOLD' ? dto.karat : undefined, purityPct: dto.purityPct, categoryId: dto.categoryId, pieces: dto.pieces, netMg: dto.netMg,
@@ -138,7 +139,7 @@ export class KarigarService implements OnModuleInit {
 
   /** Unused metal handed back by the karigar (optionally into raw stock). */
   returnMetal(jobId: string, dto: ReturnMetalDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `karigar-return:${jobId}`, dto, async session => {
       const j = await this.openJob(jobId, user, session), { purity, fineMg } = this.fineOf(dto);
       if (dto.toRawStock) await this.raw.move({ branchId: String(j.branchId), metal: dto.metal, type: 'ADJUST', netMg: dto.netMg, fineMg, refType: 'KARIGAR', refId: String(j._id), note: `Returned by karigar for ${j.jobNo}`, actorId: user.id }, session);
       await this.apply(j, { kind: 'RETURN', metal: dto.metal, purityPct: purity, netMg: dto.netMg, fineMg: -fineMg, cashPaise: 0, note: dto.note }, user, session);
@@ -171,7 +172,7 @@ export class KarigarService implements OnModuleInit {
   /** Labour paid (money out). May be an advance: the karigar balance can go negative. */
   async pay(karigarId: string, dto: PayKarigarDto, user: AuthUser) {
     this.assertBranch(user, dto.branchId);
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `karigar-payment:${karigarId}`, dto, async session => {
       const k = await this.karigars.findOneAndUpdate({ _id: oid(karigarId) }, { $inc: { cashPaise: -dto.amountPaise } }, { new: true, session });
       if (!k) throw new NotFoundException('Karigar not found');
       const job = dto.jobId ? await this.jobs.findOne({ _id: oid(dto.jobId), karigarId: k._id }).session(session) : null;

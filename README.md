@@ -8,7 +8,7 @@ Billing, stock, old-metal exchange, dairy savings, customer and supplier account
 | Read this | For |
 |---|---|
 | `docs/USER_GUIDE.md` | Day-to-day use, in plain language, by role |
-| `docs/BUSINESS_RULES.md` | Every business decision the system encodes (pricing, GST, old metal, dairy, accounts, cash limit…) |
+| `docs/BUSINESS_RULES.md` | Every business decision the system encodes (pricing, GST, old metal, dairy, accounts, staff discount limit…) |
 | `docs/TEST_CHECKLIST.md` | A hand-run test of the whole shop after install (about an hour) |
 | `docs/DEPLOYMENT.md` | Putting it on a server, backups, upgrades, hardware |
 | `docs/ARCHITECTURE.md`, `docs/AI_BUILD_SPEC.md` | How it is built, data model, API, phases |
@@ -29,7 +29,7 @@ npm run dev:web                            # http://localhost:5173
 Then walk through `docs/TEST_CHECKLIST.md`. A lockfile is not included; `npm install` creates it — commit it before building Docker images.
 
 ## What it does
-- **Billing**: GST tax invoice or bill of supply (decided by the branch), QR-tag scanning, making charge per gram / flat / %, round-off, split payments, credit notes, sealed bills, A4 PDF.
+- **Billing**: GST tax invoice or bill of supply (chosen per bill in a GST-registered branch), QR-tag scanning, making charge per gram / flat / %, round-off, split payments, credit notes, sealed bills, A4, A5 or 80 mm PDF.
 - **Old gold and silver**: fine-weight exchange at the admin-set rate; customer papers show only the amount (and optionally total fine weight).
 - **Dairy savings**: 6/11/12-month schemes, instalments with receipts, bonus rules, use on bills.
 - **Customers**: separate advance, due, dairy, purchase and exchange accounts with statements.
@@ -38,7 +38,7 @@ Then walk through `docs/TEST_CHECKLIST.md`. A lockfile is not included; `npm ins
 - **Reports**: sales, branch comparison, old metal, dairy, stock movement, ledgers — screen, CSV, PDF — and a head-office overview.
 - **Offline**: keeps selling with no internet; bills sync later with official numbers and a review queue for mismatches.
 - **Public catalog**: `/catalog` — no prices, WhatsApp enquiry buttons.
-- **Safety**: roles and branch scoping, append-only audit trail, argon2, refresh-token rotation, the ₹2 lakh daily cash limit check.
+- **Safety**: roles and branch scoping, append-only audit trail, argon2, refresh-token rotation, a staff discount limit per branch.
 
 ## Layout
 `apps/api` (server) · `apps/web` (app) · `packages/shared` (pricing and permissions used by both) · `docker/` and `docker-compose.*.yml` · `docs/`

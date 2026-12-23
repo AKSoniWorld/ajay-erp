@@ -85,7 +85,8 @@ describe('selling', () => {
     const l: any = line(p); await svc.attach([l]); const ctx = { invoiceId: new Types.ObjectId().toHexString(), invoiceNumber: 'RNC1-2627-000009', userId: owner.id };
     await svc.markSold([l], ctx, {} as any); expect(stones.docs[0]).toMatchObject({ status: 'SOLD', invoiceNumber: 'RNC1-2627-000009' });
     await expect(svc.attach([line(p)])).rejects.toThrow('already sold'); await expect(svc.markSold([l], { ...ctx, invoiceId: new Types.ObjectId().toHexString() }, {} as any)).rejects.toBeInstanceOf(ConflictException);
-    await svc.release(ctx.invoiceId, 'CN-1', owner.id, {} as any); expect(stones.docs[0]).toMatchObject({ status: 'SET' }); expect(stones.docs[0].invoiceId).toBeUndefined();
+    await svc.release(ctx.invoiceId, 'CN-1', owner.id, {} as any, [new Types.ObjectId().toHexString()]); expect(stones.docs[0].status).toBe('SOLD');      // another item of the bill came back
+    await svc.release(ctx.invoiceId, 'CN-1', owner.id, {} as any, [String(stones.docs[0].setInProductId)]); expect(stones.docs[0]).toMatchObject({ status: 'SET' }); expect(stones.docs[0].invoiceId).toBeUndefined();
     expect(stones.docs[0].events.map((e: any) => e.type)).toEqual(['ADDED', 'SET', 'SOLD', 'RETURNED']); await svc.attach([line(p)]);
   });
 });

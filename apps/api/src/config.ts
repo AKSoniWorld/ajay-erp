@@ -10,6 +10,7 @@ const schema = z.object({
   REFRESH_TTL_DAYS: z.coerce.number().default(7),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
   LOGIN_RATE_LIMIT: z.coerce.number().default(5),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(1), // web proxies in front of the API (Caddy or the hosting's own = 1; 0 when phones reach it directly)
   UPLOAD_DIR: z.string().default('./uploads'),
   PUBLIC_WHATSAPP_DEFAULT: z.string().regex(/^\d{10,15}$/).optional(), // e.g. 919876543210 — used when a branch has no WhatsApp number
   SEED_DEMO: z.string().optional(),

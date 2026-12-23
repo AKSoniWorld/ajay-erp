@@ -3,6 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { formatINR } from '../../common/utils/money';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { fineMgOf, lotPurity } from '../bulk/bulk.service';
 import { CustomersService } from '../customers/customers.service';
@@ -58,7 +59,7 @@ export class MetalService {
     this.assertBranch(user, dto.branchId); await this.branches.assertAllExist([dto.branchId]); await this.customers.findOne(dto.customerId);
     const purity = lotPurity(dto as any), fineMg = fineMgOf(dto.netMg, purity);
     if (fineMg < 1) throw new BadRequestException('That weight is too small to count');
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'metal-deposit', dto, async session => {
       const voucherNo = await this.numbering.next(dto.branchId, 'MA', session);
       if (dto.toRawStock !== false) await this.raw.move({ branchId: dto.branchId, metal: dto.metal, type: 'ADJUST', netMg: dto.netMg, fineMg, refType: 'METAL_ACCOUNT', note: `Customer metal deposit ${voucherNo}`, actorId: user.id }, session);
       const a = await this.accounts.findOneAndUpdate({ customerId: oid(dto.customerId) }, { $inc: { [FIELD[dto.metal]]: fineMg }, $setOnInsert: { customerId: oid(dto.customerId) } }, { new: true, upsert: true, session });
@@ -72,7 +73,7 @@ export class MetalService {
     this.assertBranch(user, dto.branchId); await this.branches.assertAllExist([dto.branchId]);
     const purity = lotPurity(dto as any), fineMg = fineMgOf(dto.netMg, purity);
     if (fineMg < 1) throw new BadRequestException('That weight is too small to count');
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'metal-withdraw', dto, async session => {
       const f = FIELD[dto.metal], a = await this.accounts.findOneAndUpdate({ customerId: oid(dto.customerId), [f]: { $gte: fineMg } }, { $inc: { [f]: -fineMg } }, { new: true, session });
       if (!a) { const cur = await this.accounts.findOne({ customerId: oid(dto.customerId) }).session(session).lean(); throw new BadRequestException(`The account holds ${((cur?.[f] ?? 0) / 1000).toFixed(3)} g fine ${dto.metal.toLowerCase()}; ${(fineMg / 1000).toFixed(3)} g was asked for`); }
       const voucherNo = await this.numbering.next(dto.branchId, 'MA', session);
@@ -85,11 +86,13 @@ export class MetalService {
   /** Admin correction (e.g. gold given back after a returned bill). Never below zero. */
   async adjust(dto: AdjustMetalDto, user: AuthUser) {
     if (!dto.fineMg) throw new BadRequestException('Nothing to change');
-    const f = FIELD[dto.metal];
-    const a = await this.accounts.findOneAndUpdate({ customerId: oid(dto.customerId), ...(dto.fineMg < 0 && { [f]: { $gte: -dto.fineMg } }) }, { $inc: { [f]: dto.fineMg }, $setOnInsert: { customerId: oid(dto.customerId) } }, { new: true, upsert: dto.fineMg > 0 });
-    if (!a) throw new BadRequestException('The account does not hold that much');
-    await this.ledger.create([{ customerId: a.customerId, branchId: oid(dto.branchId), kind: 'ADJUST', metal: dto.metal, fineMg: dto.fineMg, balanceAfterFineMg: a[f], note: dto.reason, createdBy: oid(user.id) }]);
-    return this.balance(dto.customerId);
+    return saveOnce(this.conn, 'metal-adjust', dto, async session => {
+      const f = FIELD[dto.metal];
+      const a = await this.accounts.findOneAndUpdate({ customerId: oid(dto.customerId), ...(dto.fineMg < 0 && { [f]: { $gte: -dto.fineMg } }) }, { $inc: { [f]: dto.fineMg }, $setOnInsert: { customerId: oid(dto.customerId) } }, { new: true, upsert: dto.fineMg > 0, session });
+      if (!a) throw new BadRequestException('The account does not hold that much');
+      await this.ledger.create([{ customerId: a.customerId, branchId: oid(dto.branchId), kind: 'ADJUST', metal: dto.metal, fineMg: dto.fineMg, balanceAfterFineMg: a[f], note: dto.reason, createdBy: oid(user.id) }], { session });
+      return { customerId: dto.customerId, goldFineMg: a.goldFineMg ?? 0, silverFineMg: a.silverFineMg ?? 0 };
+    });
   }
 
   // ---------- on a bill ----------
@@ -123,7 +126,7 @@ export class MetalService {
     if (dto.fromBranchId === dto.toBranchId) throw new BadRequestException('Choose two different branches');
     if (dto.fineMg > dto.netMg) throw new BadRequestException('Fine weight cannot exceed net weight');
     this.assertBranch(user, dto.fromBranchId); await this.branches.assertAllExist([dto.fromBranchId, dto.toBranchId]);
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'raw-transfer', dto, async session => {
       const transferNo = await this.numbering.next(dto.fromBranchId, 'RT', session);
       const base = { metal: dto.metal, type: 'ADJUST' as const, refType: 'RAW_TRANSFER', note: `${transferNo}${dto.note ? `: ${dto.note}` : ''}`, actorId: user.id };
       await this.raw.move({ ...base, branchId: dto.fromBranchId, netMg: -dto.netMg, fineMg: -dto.fineMg }, session);     // guarded: cannot send more than the branch has

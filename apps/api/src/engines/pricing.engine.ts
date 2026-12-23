@@ -33,9 +33,9 @@ export const netMg = (e: ExchangeItem) => {
   if (e.lessMg < 0 || e.lessMg > e.grossMg) throw new Error('Invalid less weight');
   return e.grossMg - e.lessMg;
 };
-/** Fine weight (mg) = net weight ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â purity %. */
+/** Fine weight (mg) = net weight × purity %. */
 export const fineMg = (e: ExchangeItem) => Math.round((netMg(e) * e.purityPct) / 100);
-/** Old-metal value = fine weight ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â exchange rate. */
+/** Old-metal value = fine weight × exchange rate. */
 export const exchangeValue = (e: ExchangeItem): Paise => Math.round((fineMg(e) * e.ratePerGramPaise) / 1000);
 
 export function calculate(input: PricingInput) {

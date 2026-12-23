@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { BadRequestException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
-import { Fake } from './helpers/fake-collection';
+import { Fake, fakeConn } from './helpers/fake-collection';
 
 let LoyaltyService: any, pointsFor: any, calculate: any;
 beforeAll(async () => {
@@ -13,7 +13,7 @@ beforeAll(async () => {
 const C = new Types.ObjectId().toHexString(), INV = new Types.ObjectId().toHexString(), BR = new Types.ObjectId().toHexString(), ACT = new Types.ObjectId().toHexString();
 const admin: AuthUser = { id: ACT, name: 'Admin', role: 'ADMIN', branchIds: [] };
 let accounts: Fake, ledger: Fake, cfg: Fake, svc: any;
-beforeEach(() => { accounts = new Fake(); ledger = new Fake(); cfg = new Fake(); svc = new LoyaltyService(accounts as any, ledger as any, cfg as any); });
+beforeEach(() => { accounts = new Fake(); ledger = new Fake(); cfg = new Fake(); svc = new LoyaltyService(accounts as any, ledger as any, cfg as any, fakeConn(accounts, ledger) as any); });
 const earn = (taxablePaise: number, inv = INV) => svc.earn({ customerId: C, taxablePaise, invoiceId: inv, invoiceNumber: 'RNC1-2627-000001', branchId: BR, actorId: ACT }, {} as any);
 const redeem = (points: number) => svc.redeem({ customerId: C, points, valuePaise: points * 100, invoiceId: INV, invoiceNumber: 'I2', branchId: BR, actorId: ACT }, {} as any);
 
@@ -49,7 +49,7 @@ describe('using points on a bill', () => {
   });
   it('a credit note takes back the points that bill earned — as far as the customer still has them', async () => {
     await redeem(700);                                                                              // only 50 left
-    expect(await svc.reverseEarn({ customerId: C, invoiceId: INV, creditNoteNumber: 'CN1', branchId: BR, actorId: ACT }, {} as any)).toBe(50);
+    expect(await svc.reverseEarn({ customerId: C, points: 750, invoiceId: INV, creditNoteNumber: 'CN1', branchId: BR, actorId: ACT }, {} as any)).toBe(50);
     expect((await svc.balance(C)).points).toBe(0);
     expect(ledger.docs.at(-1)).toMatchObject({ kind: 'REVERSE_EARN', points: -50 }); expect(ledger.docs.at(-1).note).toContain('50 of 750');
   });

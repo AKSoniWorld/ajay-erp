@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { INDIAN_STATES } from '@/lib/states';
 import { Button } from '@/components/ui/Button';
@@ -16,7 +17,7 @@ export function BranchesPage() {
   return (
     <div className="mx-auto max-w-5xl p-6">
       <div className="flex items-center justify-between gap-3"><h1 className="font-display text-2xl">Branches</h1><Button variant="primary" onClick={() => setEditing('new')}>Add branch</Button></div>
-      <p className="mt-1 text-sm text-muted">A GST-registered branch issues GST invoices. An unregistered branch issues bills of supply with no GST. Only the admin can change this.</p>
+      <p className="mt-1 text-sm text-muted">A GST-registered branch issues GST invoices. An unregistered branch issues bills of supply with no GST. Only the admin can change this. The most staff may take off a bill is set under <Link to="/discount-limit" className="underline">Staff discount limit</Link>.</p>
       <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-paper">
         <table className="w-full text-sm">
           <thead><tr className="border-b border-line text-left text-muted"><th className="p-3 font-medium">Branch</th><th className="p-3 font-medium">Bills</th><th className="p-3 font-medium">Tag printer</th><th className="p-3 font-medium">WhatsApp</th></tr></thead>
@@ -68,7 +69,7 @@ function BranchForm({ branch, onClose, onSaved }: { branch: any | null; onClose:
 
         <fieldset className="space-y-2 rounded border border-line p-3 text-sm">
           <legend className="px-1 font-medium">GST</legend>
-          <label className="flex gap-2"><input type="radio" checked={f.registered} onChange={() => set('registered', true)} /> <span><b>Registered</b> — issues GST invoices (CGST + SGST)</span></label>
+          <label className="flex gap-2"><input type="radio" checked={f.registered} onChange={() => set('registered', true)} /> <span><b>Registered</b> — issues GST invoices (CGST + SGST); a bill can also be made without GST</span></label>
           <label className="flex gap-2"><input type="radio" checked={!f.registered} onChange={() => set('registered', false)} /> <span><b>Not registered</b> — issues bills of supply, no GST charged</span></label>
           {f.registered && <Field label="GSTIN" error={gstinBad ? 'That does not look like a valid GSTIN' : needsGstin ? 'A GSTIN is needed to mark the branch as registered' : undefined}><Input value={f.gstin} onChange={e => set('gstin', e.target.value.toUpperCase())} maxLength={15} /></Field>}
           {branch && branch.gstRegistered !== f.registered && <p className="text-warn">Changing this affects every new bill. Drafts already open will ask to be re-saved. Old bills keep the type they were issued under.</p>}
@@ -80,9 +81,9 @@ function BranchForm({ branch, onClose, onSaved }: { branch: any | null; onClose:
 
         <fieldset className="grid grid-cols-2 gap-3 rounded border border-line p-3 text-sm">
           <legend className="px-1 font-medium">Paper for printouts</legend>
-          <Field label="Bills and credit notes" hint="A5 is half of A4"><select className={inputCls} value={f.invoicePaper} onChange={e => set('invoicePaper', e.target.value)}><option value="A4">A4 — full page</option><option value="A5">A5 — half page</option></select></Field>
-          <Field label="Receipts" hint="Advance, dues, dairy"><select className={inputCls} value={f.receiptPaper} onChange={e => set('receiptPaper', e.target.value)}><option value="A5">A5 — half page</option><option value="A4">A4 — full page</option></select></Field>
-          <p className="col-span-2 text-xs text-muted">The cashier can still choose A4 or A5 for a single print.</p>
+          <Field label="Bills and credit notes" hint="A5 is half of A4"><select className={inputCls} value={f.invoicePaper} onChange={e => set('invoicePaper', e.target.value)}><option value="A4">A4 — full page</option><option value="A5">A5 — half page</option><option value="80MM">80 mm — thermal roll</option></select></Field>
+          <Field label="Receipts" hint="Advance, dues, dairy"><select className={inputCls} value={f.receiptPaper} onChange={e => set('receiptPaper', e.target.value)}><option value="A5">A5 — half page</option><option value="A4">A4 — full page</option><option value="80MM">80 mm — thermal roll</option></select></Field>
+          <p className="col-span-2 text-xs text-muted">The cashier can still choose another paper for a single print.</p>
         </fieldset>
 
         <fieldset className="grid grid-cols-2 gap-3 rounded border border-line p-3 text-sm">

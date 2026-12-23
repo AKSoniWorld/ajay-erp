@@ -4,6 +4,7 @@ import { Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { env } from '../../config';
 import { formatINR } from '../../common/utils/money';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { lotPurity } from '../bulk/bulk.service';
 import { CustomersService } from '../customers/customers.service';
@@ -61,7 +62,7 @@ export class LoansService implements OnModuleInit {
     for (const i of dto.items) if (i.netMg > i.grossMg) throw new BadRequestException(`${i.description}: net weight cannot exceed gross weight`);
     const start = dto.startDate ?? istDay(); if (start > istDay()) throw new BadRequestException('Start date cannot be in the future');
     const items = dto.items.map(i => ({ description: i.description, metal: i.metal, karat: i.metal === 'GOLD' ? i.karat : undefined, purityPct: lotPurity(i as any), grossMg: i.grossMg, netMg: i.netMg, valuePaise: i.valuePaise }));
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'loan', dto, async session => {
       const loanNo = await this.numbering.next(dto.branchId, 'LN', session), voucherNo = await this.numbering.next(dto.branchId, 'LR', session);
       const [loan] = await this.loans.create([{ loanNo, branchId: oid(dto.branchId), customerId: oid(dto.customerId), principalPaise: dto.principalPaise, outstandingPaise: dto.principalPaise, ratePctPerMonth: dto.ratePctPerMonth,
         startDate: start, maturityDate: addMonths(start, dto.tenureMonths ?? 12), accruedUpTo: start, interestDuePaise: 0, items, totalValuePaise: total, status: 'ACTIVE', note: dto.note, createdBy: oid(user.id) }], { session });
@@ -88,7 +89,7 @@ export class LoansService implements OnModuleInit {
   /** Repay: interest first accrues up to the date, then the payment is split into interest and principal. */
   async pay(id: string, dto: PayLoanDto, user: AuthUser) {
     if (dto.interestPaise + dto.principalPaise < 1) throw new BadRequestException('Enter an amount to pay');
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `loan-payment:${id}`, dto, async session => {
       const l = await this.loans.findById(id).session(session);
       if (!l) throw new NotFoundException('Loan not found');
       this.assertBranch(user, l.branchId);

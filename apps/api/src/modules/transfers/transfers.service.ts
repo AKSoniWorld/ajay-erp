@@ -2,11 +2,13 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
+import { HuidService } from '../huid/huid.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { NumberingService } from '../numbering/numbering.service';
-import { CreateTransferDto, TransferQueryDto } from './dto/transfer.dto';
+import { CreateTransferDto, DispatchDto, TransferQueryDto } from './dto/transfer.dto';
 import { Transfer, TransferStatus } from './transfer.schema';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
@@ -15,6 +17,7 @@ const has = (u: AuthUser, branchId: any) => u.role === 'ADMIN' || u.branchIds.in
 /**
  * PENDING → APPROVED → IN_TRANSIT → RECEIVED   (or REJECTED / CANCELLED before dispatch)
  * Stock leaves the source when dispatched and enters the destination when received (TRANSFER_OUT / TRANSFER_IN movements).
+ * HUIDs travel with their pieces: they belong to the destination once it has received them, and can be billed there.
  */
 @Injectable()
 export class TransfersService {
@@ -22,7 +25,7 @@ export class TransfersService {
     @InjectModel(Transfer.name) private model: Model<Transfer>,
     @InjectModel(Product.name) private products: Model<Product>,
     @InjectConnection() private conn: Connection,
-    private inventory: InventoryService, private branches: BranchesService, private numbering: NumberingService,
+    private inventory: InventoryService, private branches: BranchesService, private numbering: NumberingService, private huid: HuidService,
   ) {}
 
   private async load(id: string, user: AuthUser, session?: ClientSession) {
@@ -56,11 +59,14 @@ export class TransfersService {
       if ((have.get(i.productId) ?? 0) < i.qty) throw new BadRequestException(`Not enough stock of ${p.sku} at the source branch`);
       return { productId: p._id, sku: p.sku, name: p.name, qty: i.qty };
     });
-    const number = await this.numbering.next(dto.fromBranchId, 'TR');
-    return this.model.create({
-      number, fromBranchId: oid(dto.fromBranchId), toBranchId: oid(dto.toBranchId), items, note: dto.note,
-      requestedBy: oid(user.id), history: [{ status: 'PENDING', at: new Date(), by: user.id, ...(dto.note ? { note: dto.note } : {}) }],
-    } as any);
+    return saveOnce(this.conn, 'transfer', dto, async session => {
+      const number = await this.numbering.next(dto.fromBranchId, 'TR', session);
+      const [t] = await this.model.create([{
+        number, fromBranchId: oid(dto.fromBranchId), toBranchId: oid(dto.toBranchId), items, note: dto.note,
+        requestedBy: oid(user.id), history: [{ status: 'PENDING', at: new Date(), by: user.id, ...(dto.note ? { note: dto.note } : {}) }],
+      }] as any[], { session });
+      return t;
+    });
   }
 
   /** Source-branch owner (or admin) approves; nobody but an admin approves their own request. */
@@ -83,12 +89,22 @@ export class TransfersService {
     return this.transition(id, ['PENDING', 'APPROVED'], 'CANCELLED', user, {}, reason);
   }
 
-  /** Source branch hands the goods over: stock leaves the source now. */
-  dispatch(id: string, note: string | undefined, user: AuthUser) {
+  /** Source branch hands the goods over: stock leaves the source now, and so do the HUIDs of the pieces that go. */
+  dispatch(id: string, dto: DispatchDto, user: AuthUser) {
     return this.conn.transaction(async session => {
       const cur = await this.load(id, user, session);
       if (!has(user, cur.fromBranchId)) throw new ForbiddenException('Only the source branch can dispatch');
-      const t = await this.transition(id, ['APPROVED'], 'IN_TRANSIT', user, { dispatchedBy: oid(user.id), dispatchedAt: new Date() }, note, session);
+      if (cur.status !== 'APPROVED') throw new ConflictException('Transfer must be APPROVED for this action');
+      const ids = cur.items.map(i => String(i.productId)), have = await this.inventory.branchQty(String(cur.fromBranchId), ids);
+      const required = new Set((await this.products.find({ _id: { $in: ids }, huidRequired: true }).session(session).lean()).map(p => String(p._id)));
+      const items: any[] = [];
+      for (const i of cur.items) {
+        const pid = String(i.productId), chosen = dto.huids?.find(h => h.productId === pid)?.huids;
+        const huids = await this.huid.forTransfer({ productId: pid, sku: i.sku, qty: i.qty, huidRequired: required.has(pid) }, cur.fromBranchId, have.get(pid) ?? 0, chosen, session);
+        items.push({ productId: i.productId, sku: i.sku, name: i.name, qty: i.qty, ...(huids.length && { huids }) });
+      }
+      const t = await this.transition(id, ['APPROVED'], 'IN_TRANSIT', user, { items, dispatchedBy: oid(user.id), dispatchedAt: new Date() }, dto.note, session);
+      for (const i of items) await this.huid.send(i.huids ?? [], t.number, user.id, session);
       for (const i of t.items) {
         try {
           await this.inventory.move({ productId: String(i.productId), branchId: String(t.fromBranchId), type: 'TRANSFER_OUT', qty: -i.qty,
@@ -108,9 +124,11 @@ export class TransfersService {
       const cur = await this.load(id, user, session);
       if (!has(user, cur.toBranchId)) throw new ForbiddenException('Only the destination branch can receive');
       const t = await this.transition(id, ['IN_TRANSIT'], 'RECEIVED', user, { receivedBy: oid(user.id), receivedAt: new Date() }, note, session);
-      for (const i of t.items)
+      for (const i of t.items) {
         await this.inventory.move({ productId: String(i.productId), branchId: String(t.toBranchId), type: 'TRANSFER_IN', qty: i.qty,
           refType: 'TRANSFER', refId: String(t._id), note: t.number, actorId: user.id }, session);
+        await this.huid.arrive(i.huids ?? [], t.toBranchId, t.number, user.id, session);
+      }
       return t;
     });
   }

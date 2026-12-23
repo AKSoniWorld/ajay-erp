@@ -1,15 +1,16 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { randomBytes } from 'crypto';
 import { mkdir, unlink, writeFile } from 'fs/promises';
 import { join } from 'path';
 import * as QRCode from 'qrcode';
-import { ClientSession, Model, Types } from 'mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { env } from '../../config';
 import { escapeRegex } from '../../common/dto/page-query.dto';
+import { saveOnce } from '../../common/utils/once';
 import { CategoriesService } from './categories.service';
 import { Counter } from './counter.schema';
-import { CreateProductDto, ProductQueryDto, UpdateProductDto } from './dto/catalog.dto';
+import { CreateProductDto, NewProductDto, ProductQueryDto, UpdateProductDto } from './dto/catalog.dto';
 import { Product } from './product.schema';
 
 const PREFIX = { GOLD: 'G', SILVER: 'S', DIAMOND: 'D' } as const;
@@ -30,12 +31,19 @@ export class ProductsService {
     @InjectModel(Product.name) private model: Model<Product>,
     @InjectModel(Counter.name) private counters: Model<any>,
     private categories: CategoriesService,
+    @InjectConnection() private conn: Connection,
   ) {}
 
   private async nextSku(metal: keyof typeof PREFIX, session?: ClientSession) {
     const p = PREFIX[metal];
     const c = await this.counters.findOneAndUpdate({ _id: `sku:${p}` }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
     return `${p}-${String(c.seq).padStart(6, '0')}`;
+  }
+
+  /** From the product form: the same request sent again does not add a second product. */
+  add(dto: NewProductDto, actorId: string) {
+    const { requestId: _, ...product } = dto;
+    return saveOnce(this.conn, 'product', dto, session => this.create(product, actorId, session));
   }
 
   async create(dto: CreateProductDto, actorId: string, session?: ClientSession) {
@@ -113,6 +121,19 @@ export class ProductsService {
     await writeFile(join(env.UPLOAD_DIR, name), file.buffer);
     p.images.push(`/api/v1/uploads/${name}`);
     return p.save();
+  }
+
+  /**
+   * Puts photos first, in this order (the first one is the main photo), and deletes those in `remove`. A photo that is in neither list stays, after the
+   * others: it may have been added on another device a moment ago. Sending the same request again changes nothing.
+   */
+  async setImages(id: string, order: string[], remove: string[] = []) {
+    const p = await this.findOne(id), gone = p.images.filter(i => remove.includes(i)), kept = p.images.filter(i => !gone.includes(i));
+    const first = [...new Set(order)].filter(i => kept.includes(i));
+    p.images = [...first, ...kept.filter(i => !first.includes(i))];
+    await p.save();
+    for (const url of gone) await unlink(join(env.UPLOAD_DIR, url.split('/').pop()!)).catch(() => undefined);
+    return p;
   }
 
   async removeImage(id: string, file: string) {

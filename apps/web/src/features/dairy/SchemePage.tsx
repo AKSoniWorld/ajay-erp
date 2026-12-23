@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { hasPermission } from '@ajay/shared';
@@ -9,10 +9,14 @@ import { dateIST, dateTimeIST, formatINR, rupeesToPaise } from '@/lib/format';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { PrintButton } from '@/components/ui/PrintPdf';
 import { Money } from '@/components/ui/Money';
+import { PayModeOptions } from '@/components/ui/PayMode';
 import { DairyGoldDialog } from '@/features/gold/GoldDialogs';
 import { num } from '@/features/pos/types';
+import { savedText, usePayOnce } from '@/offline/payOnce';
+import { useSaveOnce } from '@/offline/saveOnce';
 import { STATUS_COLOR, STATUS_TEXT } from './DairyPage';
 
 const KIND: Record<string, string> = { PAYMENT: 'Instalment paid', BONUS: 'Bonus added', INVOICE: 'Used on a bill', MANUAL: 'Correction', GOLD_CONVERSION: 'Converted to gold', GOLD_REVERSAL: 'Gold conversion reversed' };
@@ -22,6 +26,7 @@ export function SchemePage() {
   const q = useQuery({ queryKey: ['scheme', id], queryFn: () => api(`/dairy/schemes/${id}`) });
   const [dlg, setDlg] = useState<null | 'collect' | 'adjust' | 'gold'>(null);
   const s = q.data;
+  if (q.isError && q.error instanceof TypeError) return <div className="p-6 text-sm">No connection to the server. <Link to="/dairy" className="underline">Collect the instalment offline</Link></div>;
   if (q.isError) return <div className="p-6 text-danger">{(q.error as Error).message}</div>;
   if (!s) return <div className="p-6 text-sm text-muted">Opening…</div>;
   const refresh = () => { qc.invalidateQueries({ queryKey: ['scheme', id] }); qc.invalidateQueries({ queryKey: ['dairy-list'] }); };
@@ -70,26 +75,29 @@ export function SchemePage() {
 function CollectDialog({ scheme, left, onClose }: { scheme: any; left: number; onClose: () => void }) {
   const [n, setN] = useState(1), [mode, setMode] = useState('CASH'), [ref, setRef] = useState('');
   const amount = n * scheme.monthlyPaise;
-  const m = useMutation({ mutationFn: () => api<any>(`/dairy/schemes/${scheme._id}/payments`, { body: { amountPaise: amount, mode, ...(ref && { ref }) } }) });
-  if (m.data) return (
+  const p = usePayOnce(`/dairy/schemes/${scheme._id}/payments`, `Dairy instalment ${scheme.schemeNo}`), rows = Math.max(left, n);       // a cut-off payment may cover instalments that are no longer left
+  useEffect(() => { if (p.unsure) { setN(p.unsure.amountPaise / scheme.monthlyPaise); setMode(p.unsure.mode); setRef(p.unsure.ref ?? ''); } }, [p.unsure]);    // eslint-disable-line react-hooks/exhaustive-deps
+  if (p.data) return (
     <Modal title="Receipt" onClose={onClose}>
-      <p className="text-sm">Saved. Receipt <b>{m.data.receiptNo}</b>{m.data.scheme.status === 'COMPLETED' && ' — the scheme is now complete.'}</p>
-      <div className="flex gap-2"><PrintButton kind="receipt" label="Print receipt" path={`/dairy/receipts/${m.data.receiptNo}/pdf`} /><Button onClick={onClose}>Done</Button></div>
+      <p className="text-sm">{savedText(p.data)} Receipt <b>{p.data.receiptNo}</b>{p.data.scheme.status === 'COMPLETED' && ' — the scheme is now complete.'}</p>
+      <div className="flex gap-2"><PrintButton kind="receipt" label="Print receipt" path={`/dairy/receipts/${p.data.receiptNo}/pdf`} /><Button onClick={onClose}>Done</Button></div>
     </Modal>);
   return (
     <Modal title="Collect instalment" onClose={onClose}>
-      <Field label="How many instalments?" hint={`${left} left. Paying ahead is fine.`}><select className={inputCls} value={n} onChange={e => setN(Number(e.target.value))}>{Array.from({ length: left }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} × {formatINR(scheme.monthlyPaise, { decimals: false })}</option>)}</select></Field>
+      {p.notice && <p className="text-sm text-warn" role="status">{p.notice}</p>}
+      <Field label="How many instalments?" hint={`${left} left. Paying ahead is fine.`}><select className={inputCls} value={n} onChange={e => setN(Number(e.target.value))}>{Array.from({ length: rows }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} × {formatINR(scheme.monthlyPaise, { decimals: false })}</option>)}</select></Field>
       <div className="text-lg font-semibold">{formatINR(amount)}</div>
-      <Field label="Paid by"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="CARD">Card</option></select></Field>
+      <Field label="Paid by"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><PayModeOptions /></select></Field>
       <Field label="Reference (optional)"><Input value={ref} onChange={e => setRef(e.target.value)} /></Field>
-      {m.error && <p className="text-sm text-danger" role="alert">{(m.error as Error).message}</p>}
-      <Button variant="primary" className="w-full" busy={m.isPending} onClick={() => m.mutate()}>Collect and issue receipt</Button>
+      {p.error && <p className="text-sm text-danger" role="alert">{p.error.message}</p>}
+      <Button variant="primary" className="w-full" busy={p.busy} onClick={() => p.save({ amountPaise: amount, mode, ...(ref && { ref }) })}>Collect and issue receipt</Button>
     </Modal>);
 }
 
 function AdjustScheme({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: () => void }) {
   const [type, setType] = useState('CREDIT'), [amount, setAmount] = useState(''), [reason, setReason] = useState('');
-  const m = useMutation({ mutationFn: () => api('/dairy/adjustments', { body: { schemeId: id, type, amountPaise: rupeesToPaise(num(amount)), reason } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/dairy/adjustments', key: `/dairy/adjustments:${id}`, body: () => ({ schemeId: id, type, amountPaise: rupeesToPaise(num(amount)), reason }), text: () => `Dairy balance ${type === 'CREDIT' ? 'raised' : 'lowered'} by ${formatINR(rupeesToPaise(num(amount)))}: ${reason}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Correct the balance" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Correct the balance" onClose={onClose}>
       <Field label="Change"><select className={inputCls} value={type} onChange={e => setType(e.target.value)}><option value="CREDIT">Add to the balance</option><option value="DEBIT">Take from the balance</option></select></Field>

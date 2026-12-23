@@ -22,7 +22,7 @@ type Tab = 'ADVANCE' | 'DUE' | 'DAIRY' | 'GOLD' | 'METAL' | 'LOYALTY' | 'PURCHAS
 const KIND: Record<string, string> = {
   ADVANCE_RECEIPT: 'Advance received', ADVANCE_USED: 'Used on a bill', ADVANCE_REFUND: 'Refunded', DUE_CREATED: 'Sold on credit', DUE_PAYMENT: 'Payment received', MANUAL: 'Correction',
   PAYMENT: 'Instalment', BONUS: 'Bonus', INVOICE: 'Used on a bill',
-  ADVANCE_TO_GOLD: 'Locked as gold', ADVANCE_FROM_GOLD: 'Returned from gold lock', GOLD_CONVERSION: 'Converted to gold', GOLD_REVERSAL: 'Gold conversion reversed',
+  RETURN_ADVANCE: 'Returned goods, kept as advance', RETURN_DUE: 'Returned goods, off the due', ADVANCE_TO_GOLD: 'Locked as gold', ADVANCE_FROM_GOLD: 'Returned from gold lock', GOLD_CONVERSION: 'Converted to gold', GOLD_REVERSAL: 'Gold conversion reversed',
 };
 
 const Tile = ({ label, children, sub }: { label: string; children: React.ReactNode; sub?: React.ReactNode }) => (
@@ -47,7 +47,7 @@ export function CustomerPage() {
     <div className="mx-auto max-w-5xl p-6">
       <Link to="/customers" className="text-sm text-muted hover:underline">← Customers</Link>
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="font-display text-2xl">{c?.name ?? '…'}</h1><p className="text-sm text-muted">{c?.mobile}{c?.address ? ` · ${c.address}` : ''}</p>{c?.remarks && <p className="text-sm text-muted">{c.remarks}</p>}</div>
+        <div><h1 className="font-display text-2xl">{c?.name ?? '…'}</h1><p className="text-sm text-muted">{c?.mobile}{c?.address ? ` · ${c.address}` : ''}{c?.pan ? ` · PAN ${c.pan}` : ''}{c?.gstin ? ` · GSTIN ${c.gstin}` : ''}</p>{c?.remarks && <p className="text-sm text-muted">{c.remarks}</p>}</div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => setDlg('advance')}>Receive advance</Button>
           {canGoldLock && <Button onClick={() => setDlg('gold')}>Lock gold rate</Button>}

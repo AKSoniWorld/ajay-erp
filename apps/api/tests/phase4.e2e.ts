@@ -95,10 +95,10 @@ describe('Phase 4 – finalize with old gold', () => {
     await http().get('/api/v1/exchange').set(auth(staff)).expect(403);
     await http().get('/api/v1/raw-inventory').set(auth(staff)).expect(403);
   });
-  it('invoices with old metal cannot be auto-credited', async () => {
+  it('a return of a bill with old metal must give back the whole value, not only the money that was paid', async () => {
     const r = await http().post(`/api/v1/pos/invoices/${invX}/credit-note`).set(auth(owner))
       .send({ reason: 'return', refunds: [{ mode: 'UPI', amountPaise: PAYABLE }] }).expect(400);
-    expect(r.body.message).toMatch(/old-metal exchange/);
+    expect(r.body.message).toMatch(/They must be/);
   });
   it('detects an exchange-rate change between draft and finalize', async () => {
     const id = (await draft(staff).expect(201)).body._id;
@@ -111,17 +111,16 @@ describe('Phase 4 – finalize with old gold', () => {
 });
 
 describe('Phase 4 – customer copy', () => {
-  const noSaleRate = (b: any) => ({ ...b, items: b.items.map(({ ratePerGramPaise, makingType, makingValue, ...i }: any) => i) });   // the SALE rate and making method on each item are meant to show; the old-metal rate must not
   it('shows only the amount by default', async () => {
     const r = await http().get(`/api/v1/pos/invoices/${invX}/customer-view`).set(auth(staff)).expect(200);
     expect(r.body).toMatchObject({ oldGoldExchange: EX_VALUE, oldSilverExchange: 0, roundOff: 27, netPayable: PAYABLE });
-    expect(JSON.stringify(noSaleRate(r.body))).not.toMatch(/FineWeight|fineMg|lessMg|netMg|ratePerGram|exchangeDetail|oldGoldPurity/);
+    expect(JSON.stringify(r.body)).not.toMatch(/FineWeight|fineMg|lessMg|netMg|ratePerGram|exchangeDetail|oldGoldPurity/);
   });
   it('can also show total fine weight (jama) when the branch allows — still nothing else', async () => {
     await http().patch(`/api/v1/branches/${branchA}`).set(auth(admin)).send({ exchangeDisplay: 'AMOUNT_AND_FINE_WEIGHT' }).expect(200);
     const r = await http().get(`/api/v1/pos/invoices/${invX}/customer-view`).set(auth(staff)).expect(200);
     expect(r.body).toMatchObject({ oldGoldExchange: EX_VALUE, oldGoldFineWeightMg: 9_160, oldSilverFineWeightMg: 0 });
-    expect(JSON.stringify(noSaleRate(r.body))).not.toMatch(/lessMg|netMg|ratePerGram|exchangeDetail|oldGoldPurity/);
+    expect(JSON.stringify(r.body)).not.toMatch(/lessMg|netMg|ratePerGram|exchangeDetail|oldGoldPurity/);
     await http().patch(`/api/v1/branches/${branchA}`).set(auth(admin)).send({ exchangeDisplay: 'AMOUNT' }).expect(200);
   });
 });

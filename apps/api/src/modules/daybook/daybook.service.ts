@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
+import { saveOnce } from '../../common/utils/once';
 import { CustomerLedger } from '../accounts/account.schema';
 import { Customer } from '../customers/customer.schema';
 import { DairyPayment } from '../dairy/dairy.schema';
@@ -19,11 +20,11 @@ export const istDay = (d = new Date()) => new Date(d.getTime() + 19_800_000).toI
 /** [start of that IST day, start of the next IST day) as real instants. */
 export const dayStart = (day: string) => new Date(`${day}T00:00:00+05:30`);
 export const nextDay = (day: string) => new Date(dayStart(day).getTime() + 86_400_000);
-const MODES = ['CASH', 'UPI', 'CARD'];
+const MODES = ['CASH', 'UPI', 'CARD', 'BANK'];                 // BANK = bank transfer or cheque
 
 export interface DayBookEntry {
   at: Date; source: string; label: string; voucherNo?: string; party?: string; narration?: string;
-  mode: 'CASH' | 'UPI' | 'CARD'; direction: 'IN' | 'OUT'; amountPaise: number; branchId: string; refId?: string;
+  mode: 'CASH' | 'UPI' | 'CARD' | 'BANK'; direction: 'IN' | 'OUT'; amountPaise: number; branchId: string; refId?: string;
 }
 export interface SourceQuery { branchIds: Types.ObjectId[]; from: Date; to: Date }
 type Reader = (q: SourceQuery) => Promise<DayBookEntry[]>;
@@ -47,7 +48,7 @@ export class DayBookService {
     @InjectModel(CashEntry.name) private cash: Model<CashEntry>,
     @InjectModel(CashOpening.name) private openings: Model<CashOpening>,
     @InjectModel(CashClose.name) private closes: Model<CashClose>,
-    private numbering: NumberingService, private branches: BranchesService,
+    private numbering: NumberingService, private branches: BranchesService, @InjectConnection() private conn: Connection,
   ) {}
 
   /** Other modules (loans, karigar) add their own money movements here when they start. */
@@ -139,16 +140,19 @@ export class DayBookService {
     const close = await this.closes.findOne({ branchId: oid(branchId), day }).lean();
     return { branchId, branchName: branch.name, day, openingPaise, openingSet, openingSince: since,
       cash: { in: by('CASH', 'IN'), out: by('CASH', 'OUT'), inPaise: cashIn, outPaise: cashOut }, expectedClosingPaise: expected,
-      digital: { upiInPaise: tot('UPI', 'IN'), upiOutPaise: tot('UPI', 'OUT'), cardInPaise: tot('CARD', 'IN'), cardOutPaise: tot('CARD', 'OUT') },
-      close: close ? { countedPaise: close.countedPaise, expectedPaise: close.expectedPaise, variancePaise: close.variancePaise, note: close.note, at: (close as any).updatedAt } : null };
+      digital: { upiInPaise: tot('UPI', 'IN'), upiOutPaise: tot('UPI', 'OUT'), cardInPaise: tot('CARD', 'IN'), cardOutPaise: tot('CARD', 'OUT'), bankInPaise: tot('BANK', 'IN'), bankOutPaise: tot('BANK', 'OUT') },
+      // changedPaise: what the expected cash moved by after the day was closed (an admin's late entry, or a bill made offline that day and sent later)
+      close: close ? { countedPaise: close.countedPaise, expectedPaise: close.expectedPaise, variancePaise: close.variancePaise, note: close.note, at: (close as any).updatedAt, changedPaise: expected - close.expectedPaise } : null };
   }
 
   cashReportAsReport(r: Awaited<ReturnType<DayBookService['cashReport']>>): Report {
     const rows: Record<string, any>[] = [{ label: 'Opening cash', receiptsPaise: r.openingPaise, paymentsPaise: 0 },
       ...r.cash.in.map(x => ({ label: `Received: ${x.label}`, receiptsPaise: x.amountPaise, paymentsPaise: 0 })), ...r.cash.out.map(x => ({ label: `Paid: ${x.label}`, receiptsPaise: 0, paymentsPaise: x.amountPaise })),
       { label: 'Expected closing cash', receiptsPaise: r.expectedClosingPaise, paymentsPaise: 0 }];
-    if (r.close) rows.push({ label: 'Counted cash', receiptsPaise: r.close.countedPaise, paymentsPaise: 0 }, { label: 'Difference (counted − expected)', receiptsPaise: r.close.variancePaise, paymentsPaise: 0 });
-    rows.push({ label: 'UPI received / paid', receiptsPaise: r.digital.upiInPaise, paymentsPaise: r.digital.upiOutPaise }, { label: 'Card received / paid', receiptsPaise: r.digital.cardInPaise, paymentsPaise: r.digital.cardOutPaise });
+    if (r.close) rows.push({ label: 'Counted cash', receiptsPaise: r.close.countedPaise, paymentsPaise: 0 }, { label: 'Difference (counted − expected)', receiptsPaise: r.close.variancePaise, paymentsPaise: 0 },
+      ...(r.close.changedPaise ? [{ label: 'Changed after the day was closed', receiptsPaise: r.close.changedPaise, paymentsPaise: 0 }] : []));
+    rows.push({ label: 'UPI received / paid', receiptsPaise: r.digital.upiInPaise, paymentsPaise: r.digital.upiOutPaise }, { label: 'Card received / paid', receiptsPaise: r.digital.cardInPaise, paymentsPaise: r.digital.cardOutPaise },
+      { label: 'Bank received / paid', receiptsPaise: r.digital.bankInPaise, paymentsPaise: r.digital.bankOutPaise });
     return { title: `Daily cash report — ${r.branchName}`, period: { from: r.day, to: r.day }, columns: [{ key: 'label', label: 'Particulars', type: 'text' }, { key: 'receiptsPaise', label: 'Amount in', type: 'money' }, { key: 'paymentsPaise', label: 'Amount out', type: 'money' }],
       rows, meta: { note: r.openingSet ? `Opening counted from ${r.openingSince}.` : 'No opening cash has been set: counted from the first entry (set it for an exact figure).' } };
   }
@@ -172,8 +176,13 @@ export class DayBookService {
     this.scope(user, dto.branchId); await this.branches.findOne(dto.branchId);
     const day = dto.day ?? istDay();
     if (day > istDay()) throw new BadRequestException('Cannot enter a future date');
-    const voucherNo = await this.numbering.next(dto.branchId, 'EX');
-    return this.cash.create({ voucherNo, branchId: oid(dto.branchId), day, kind: dto.kind, mode: dto.mode, amountPaise: dto.amountPaise, category: dto.category, narration: dto.narration, status: 'ACTIVE', createdBy: oid(user.id) });
+    return saveOnce(this.conn, 'cash-entry', dto, async session => {
+      if (user.role !== 'ADMIN' && await this.closes.exists({ branchId: oid(dto.branchId), day }))
+        throw new ForbiddenException(`${day} is already closed. Enter it for today, or ask an admin to add it.`);
+      const voucherNo = await this.numbering.next(dto.branchId, 'EX', session);
+      const [e] = await this.cash.create([{ voucherNo, branchId: oid(dto.branchId), day, kind: dto.kind, mode: dto.mode, amountPaise: dto.amountPaise, category: dto.category, narration: dto.narration, status: 'ACTIVE', createdBy: oid(user.id) }], { session });
+      return e;
+    });
   }
   async voidEntry(id: string, reason: string, user: AuthUser) {
     const e = await this.cash.findById(id);

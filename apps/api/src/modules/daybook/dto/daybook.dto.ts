@@ -6,7 +6,7 @@ export class DayBookQueryDto {
   @IsOptional() @Matches(DAY, { message: 'from must be YYYY-MM-DD' }) from?: string;
   @IsOptional() @Matches(DAY, { message: 'to must be YYYY-MM-DD' }) to?: string;
   @IsOptional() @IsMongoId() branchId?: string;
-  @IsOptional() @IsIn(['CASH', 'UPI', 'CARD']) mode?: 'CASH' | 'UPI' | 'CARD';
+  @IsOptional() @IsIn(['CASH', 'UPI', 'CARD', 'BANK']) mode?: 'CASH' | 'UPI' | 'CARD' | 'BANK';
   @IsOptional() @IsIn(['json', 'csv', 'pdf']) format?: 'json' | 'csv' | 'pdf';
 }
 export class CashReportQueryDto {
@@ -18,10 +18,11 @@ export class CreateCashEntryDto {
   @IsMongoId() branchId: string;
   @IsOptional() @Matches(DAY) day?: string;                    // defaults to today
   @IsIn(CASH_ENTRY_KINDS as unknown as string[]) kind: 'EXPENSE' | 'OTHER_IN' | 'OTHER_OUT';
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(['CASH', 'UPI', 'CARD', 'BANK']) mode: 'CASH' | 'UPI' | 'CARD' | 'BANK';
   @IsInt() @Min(100) @Max(100_000_000_00) amountPaise: number;
   @IsOptional() @IsString() @MaxLength(60) category?: string;
   @IsOptional() @IsString() @MaxLength(200) narration?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class VoidCashEntryDto { @IsString() @MinLength(3) reason: string }
 export class SetOpeningDto {

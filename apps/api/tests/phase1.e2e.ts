@@ -71,10 +71,16 @@ describe('Phase 1 – foundation', () => {
     await http().get(`/api/v1/branches/${branchB}`).set('Authorization', `Bearer ${staff}`).expect(403);
   });
 
-  it('refresh tokens rotate and replay revokes the session', async () => {
-    const r1 = await http().post('/api/v1/auth/refresh').send({ refreshToken: staffRefresh }).expect(200);
-    await http().post('/api/v1/auth/refresh').send({ refreshToken: staffRefresh }).expect(401); // replay
-    await http().post('/api/v1/auth/refresh').send({ refreshToken: r1.body.refreshToken }).expect(401); // revoked
+  it('refresh tokens rotate; a lost answer or another device never signs anybody out', async () => {
+    const renew = (refreshToken: string) => http().post('/api/v1/auth/refresh').send({ refreshToken });
+    const other = (await login('9123456780', 'Staff@12345').expect(200)).body.refreshToken;
+    const r1 = await renew(staffRefresh).expect(200);
+    const r2 = await renew(staffRefresh).expect(200);                       // the answer was lost: the device asks again with the code it has
+    expect(r2.body.refreshToken).not.toBe(r1.body.refreshToken);
+    const r3 = await renew(r2.body.refreshToken).expect(200);
+    await renew(`${staffRefresh.split('.')[0]}.not-a-code`).expect(401);    // an unknown code is refused and changes nothing
+    await renew(r3.body.refreshToken).expect(200);
+    await renew(other).expect(200);
   });
 
   it('audit log is append-only', async () => {

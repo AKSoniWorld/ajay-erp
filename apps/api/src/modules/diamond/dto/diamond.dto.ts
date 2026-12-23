@@ -18,6 +18,7 @@ export class CreateStoneDto {
   /** Enter several identical stones (same grading and price) in one go; no certificate number then. */
   @IsOptional() @IsInt() @Min(1) @Max(50) copies?: number;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class UpdateStonePriceDto { @IsInt() @Min(100) pricePaise: number }
 export class VoidStoneDto { @IsString() @MinLength(3) reason: string }

@@ -15,7 +15,7 @@ export const LoyaltyAccountSchema = SchemaFactory.createForClass(LoyaltyAccount)
 @Schema({ timestamps: { createdAt: 'at', updatedAt: false }, versionKey: false })
 export class LoyaltyLedger {
   @Prop({ type: Types.ObjectId, required: true, index: true }) customerId: Types.ObjectId;
-  @Prop({ required: true, enum: ['EARN', 'REDEEM', 'REVERSE_EARN', 'ADJUST'] }) kind: 'EARN' | 'REDEEM' | 'REVERSE_EARN' | 'ADJUST';
+  @Prop({ required: true, enum: ['EARN', 'REDEEM', 'REVERSE_EARN', 'REVERSE_REDEEM', 'ADJUST'] }) kind: 'EARN' | 'REDEEM' | 'REVERSE_EARN' | 'REVERSE_REDEEM' | 'ADJUST';
   @Prop({ required: true }) points: number;
   @Prop({ required: true }) balanceAfter: number;
   @Prop() valuePaise?: number;                        // REDEEM: the rupee value taken off the bill

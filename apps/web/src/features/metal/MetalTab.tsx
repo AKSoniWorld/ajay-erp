@@ -1,5 +1,5 @@
 import { hasPermission } from '@ajay/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -9,8 +9,10 @@ import { useActiveBranch } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { num } from '@/features/pos/types';
 import { mgOf } from '@/features/suppliers/bits';
+import { useSaveOnce } from '@/offline/saveOnce';
 
 const KIND: Record<string, string> = { DEPOSIT: 'Metal given to the shop', WITHDRAW: 'Metal taken back', BILL_USE: 'Used on a bill', ADJUST: 'Correction' };
 const purityOf = (metal: string, karat: string, pct: string) => (metal === 'GOLD' ? ({ 24: 100, 22: 91.6, 18: 75 } as Record<number, number>)[Number(karat)] : num(pct));
@@ -49,7 +51,10 @@ function Move({ kind, customerId, onClose, onDone }: { kind: 'DEPOSIT' | 'WITHDR
   const branch = useActiveBranch(), dep = kind === 'DEPOSIT';
   const [metal, setMetal] = useState('GOLD'), [karat, setKarat] = useState('22'), [purity, setPurity] = useState('92.5'), [net, setNet] = useState(''), [raw, setRaw] = useState(true), [note, setNote] = useState('');
   const fine = Math.round((mgOf(net) * purityOf(metal, karat, purity)) / 100);
-  const m = useMutation({ mutationFn: () => api(`/metal-accounts/${dep ? 'deposit' : 'withdraw'}`, { body: { customerId, branchId: branch!._id, metal, ...(metal === 'GOLD' ? { karat: Number(karat) } : { purityPct: num(purity) }), netMg: mgOf(net), ...(dep ? { toRawStock: raw } : { fromRawStock: raw }), ...(note && { note }) } }), onSuccess: onDone });
+  const path = `/metal-accounts/${dep ? 'deposit' : 'withdraw'}`;
+  const m = useSaveOnce({ path, key: `${path}:${customerId}`, body: () => ({ customerId, branchId: branch!._id, metal, ...(metal === 'GOLD' ? { karat: Number(karat) } : { purityPct: num(purity) }), netMg: mgOf(net), ...(dep ? { toRawStock: raw } : { fromRawStock: raw }), ...(note && { note }) }),
+    text: () => `${dep ? 'Customer gives metal' : 'Customer takes metal'}: ${grams(mgOf(net))} ${metal.toLowerCase()}, ${grams(fine)} fine`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title={dep ? 'Customer gives metal' : 'Customer takes metal'} u={m.unsure} onClose={onClose} />;
   return (
     <Modal title={dep ? 'Customer gives metal' : 'Customer takes metal'} onClose={onClose}>
       <p className="text-sm text-muted">{dep ? 'The pure (fine) weight is added to the customer\'s account.' : 'You can give the metal in any purity: what is taken off the account is its pure weight.'}</p>
@@ -66,7 +71,8 @@ function Move({ kind, customerId, onClose, onDone }: { kind: 'DEPOSIT' | 'WITHDR
 
 function Adjust({ customerId, onClose, onDone }: { customerId: string; onClose: () => void; onDone: () => void }) {
   const branch = useActiveBranch(), [metal, setMetal] = useState('GOLD'), [dir, setDir] = useState<1 | -1>(1), [g, setG] = useState(''), [reason, setReason] = useState('');
-  const m = useMutation({ mutationFn: () => api('/metal-accounts/adjust', { body: { customerId, branchId: branch!._id, metal, fineMg: dir * mgOf(g), reason } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/metal-accounts/adjust', key: `/metal-accounts/adjust:${customerId}`, body: () => ({ customerId, branchId: branch!._id, metal, fineMg: dir * mgOf(g), reason }), text: () => `Metal account ${dir > 0 ? 'raised' : 'lowered'} by ${grams(mgOf(g))} fine ${metal.toLowerCase()}: ${reason}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Correct the metal account" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Correct the metal account" onClose={onClose}>
       <p className="text-sm text-muted">For example, give the gold back after a bill was returned. It cannot go below zero.</p>

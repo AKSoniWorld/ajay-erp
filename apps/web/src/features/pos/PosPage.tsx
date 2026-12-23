@@ -1,4 +1,4 @@
-import { buildOfflineSalePayload, buildQuote, hasPermission } from '@ajay/shared';
+import { HeldDraft, PAPERS, Paper, buildOfflineSalePayload, buildQuote, finishOnce, hasPermission, manualRateTooFar, staffDiscountAllowed, staffDiscountProblem } from '@ajay/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -12,15 +12,18 @@ import { PrintButton } from '@/components/ui/PrintPdf';
 import { KeyHint } from '@/components/ui/Status';
 import { applyLocalSale, loadPricing, localReady, localSchemes, rateMap } from '@/offline/local';
 import { ReceiptData, printProvisional } from '@/offline/receipt';
-import { enqueue, nextProvisionalNo } from '@/offline/sync';
+import { newId } from '@/offline/db';
+import { useSync } from '@/offline/store';
+import { FINISH_TIMEOUT_MS, cutOffSales, enqueue, holdSale, nextProvisionalNo, releaseSale } from '@/offline/sync';
 import { AdvancePanel, DairyPanel, SchemeLite } from './AccountPanels';
 import { CustomerPicker } from './CustomerPicker';
 import { ExchangePanel } from './ExchangePanel';
 import { ItemSearch } from './ItemSearch';
-import { PaymentPanel, paise } from './PaymentPanel';
+import { PaymentPanel, paise, payRows } from './PaymentPanel';
 import { CartLine, CustomerLite, DEFAULT_PURITY, DairyRow, ExRow, PayRow, SearchItem, gradeLabel, num, toExchange } from './types';
 import { GoldPanel, GoldRow, gramsToMg } from '@/features/gold/GoldPosPanel';
 import { HuidPicker } from '@/features/huid/Huid';
+import { RateNotice } from '@/features/rates/RateNotice';
 import { GRADES, useRates } from '@/features/rates/useRates';
 import { useHotkeys } from './useHotkeys';
 
@@ -48,21 +51,21 @@ export function PosPage() {
   const rates = useRates(), canEditRate = hasPermission(role, 'invoice.rate.edit');
   const [pay, setPay] = useState<PayRow[]>(freshPay());
   const [allowDue, setAllowDue] = useState(false);
-  const [draftId, setDraftId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<HeldDraft | null>(null);
   const [done, setDone] = useState<Done | null>(null);
-  const [notice, setNotice] = useState(''), [provPaper, setProvPaper] = useState<'' | 'A4' | 'A5'>('');
+  const [notice, setNotice] = useState(''), [provPaper, setProvPaper] = useState<'' | Paper>('');
   const searchRef = useRef<HTMLInputElement>(null), customerRef = useRef<HTMLInputElement>(null), payRef = useRef<HTMLInputElement>(null);
   const exRef = useRef<HTMLInputElement>(null), dairyRef = useRef<HTMLInputElement>(null);
-  // A bill saved on the device (offline, or for a customer made offline) is taxed by the server using the BRANCH's setting: the
-  // device cannot choose. So such a bill is priced here with the branch's tax mode, and the GST toggle is locked.
-  const branchTax: 'GST' | 'NON_GST' = branch?.gstRegistered === false ? 'NON_GST' : 'GST';
-  const queued = local || !!customer?.isNew;
-  const effTax: 'GST' | 'NON_GST' = queued ? branchTax : taxMode;
+  const canGst = branch?.gstRegistered !== false;               // the server refuses GST in an unregistered branch, also on bills sent later
+  const effTax: 'GST' | 'NON_GST' = canGst ? taxMode : 'NON_GST';
   const gst = effTax === 'GST';
   const savedCustomer = !!customer && !customer.isNew;
 
   useEffect(() => { if (branch) setTaxMode(branch.gstRegistered === false ? 'NON_GST' : 'GST'); }, [branch?._id, branch?.gstRegistered]);
   useEffect(() => { if (online) setForceLocal(false); }, [online]);
+  // A bill cut off by closing or reloading the page while the server was finishing it: it is sent again by itself.
+  const waiting = useSync(s => s.counts.pending);
+  const cutOff = useQuery({ queryKey: ['cut-off-bills', waiting], queryFn: cutOffSales, staleTime: 0 });
   useEffect(() => { if (local) setAdvText(''); }, [local]);       // advance balances are only known online
 
   // ---- what this customer has with us: dairy schemes and advance ----
@@ -126,15 +129,21 @@ export function PosPage() {
     try {
       const total = dairyBody.reduce((s, d) => s + d.amountPaise, 0);
       const available = dairyBody.reduce((s, d) => s + (schemes.find(x => x.schemeId === d.schemeId)?.balancePaise ?? 0), 0);
-      const saleRates = { ...rateMap(pricing.data.rates, 'SALE'), ...Object.fromEntries(Object.entries(rateOverrides).map(([k, v]) => [k, { ratePerGramPaise: v }])) };
-      return { data: buildQuote({ products: pricing.data.products, saleRates, exchangeRates: rateMap(pricing.data.rates, 'EXCHANGE'),
-        lines: body.lines, exchanges: exchangesBody, dairyAdjustment: total, dairyAvailable: available, discountPaise: discountReq, taxMode: effTax }), error: null as Error | null };
+      const shopRates = rateMap(pricing.data.rates, 'SALE');
+      for (const [k, v] of Object.entries(rateOverrides))        // the server would refuse it, but only after the customer has left
+        if (shopRates[k] && manualRateTooFar(v, shopRates[k].ratePerGramPaise)) throw new Error(`${k.replace('_', ' ')} rate ${formatINR(v)}/g is more than 25% away from the current rate ${formatINR(shopRates[k].ratePerGramPaise)}/g. Please check the amount.`);
+      const saleRates = { ...shopRates, ...Object.fromEntries(Object.entries(rateOverrides).map(([k, v]) => [k, { ratePerGramPaise: v }])) };
+      const data = buildQuote({ products: pricing.data.products, saleRates, exchangeRates: rateMap(pricing.data.rates, 'EXCHANGE'),
+        lines: body.lines, exchanges: exchangesBody, dairyAdjustment: total, dairyAvailable: available, discountPaise: discountReq, taxMode: effTax });
+      const tooMuch = role === 'STAFF' ? staffDiscountProblem(branch?.staffDiscount, data.fullPrice, data.totals.grossTotal) : null;      // the server would hold the bill
+      return { data, error: tooMuch ? new Error(tooMuch) : null as Error | null };
     } catch (e) { return { data: undefined, error: e as Error }; }
-  }, [local, body, pricing.data, dairyBody, schemes, exchangesBody, effTax, discountReq, rateOverrides]);
+  }, [local, body, pricing.data, dairyBody, schemes, exchangesBody, effTax, discountReq, rateOverrides, role, branch?.staffDiscount]);
   const qData: any = local ? localQuote?.data : serverQuote.data;
   const qError: Error | null = local ? localQuote?.error ?? null : serverQuote.isError && !(serverQuote.error instanceof TypeError) ? (serverQuote.error as Error) : null;
   const qBusy = local ? pricing.isLoading : serverQuote.isFetching;
 
+  const staffMax = role === 'STAFF' && qData?.fullPrice ? staffDiscountAllowed(branch?.staffDiscount, qData.fullPrice) : null;
   const t = body ? qData?.totals : undefined, payable: number = t?.finalPayable ?? 0;
   const advanceUsed = t && advanceReq > 0 ? advanceReq : 0, toCollect = Math.max(payable - advanceUsed, 0);
   const lineMaking = (id: string): number | null => { const l = qData?.lines?.find((x: any) => String(x.productId) === id); return l ? l.making : null; };
@@ -175,41 +184,54 @@ export function PosPage() {
   const chooseCustomer = (c: CustomerLite | null) => { setCustomer(c); setDairyRows([]); setAdvText(''); setGoldRows([]); setLoyaltyText(''); setMetalText(''); };   // balances belong to one customer
 
   // ---- finish ----
-  const viaQueue = queued;                                // offline, or a customer made offline: save on the device, the server finishes it
+  const viaQueue = local || !!customer?.isNew;              // offline, or a customer made offline: save on the device, the server finishes it
+  const working = useRef(false);                            // F9 pressed twice in a row must not start two bills
   const finish = useMutation({
+    networkMode: 'always',                                  // the default waits for a connection, so nothing could be saved while offline
     mutationFn: async (): Promise<Done> => {
-      const lines = cart.map(lineBody);
-      const payments = pay.map(r => ({ mode: r.mode, amountPaise: paise(r) })).filter(p => p.amountPaise > 0);
-      if (viaQueue) {
-        const provisionalNo = await nextProvisionalNo(), due = allowDue && canLeaveDue ? left : 0;
-        await enqueue('SALE', buildOfflineSalePayload({
-          branchId: branch!._id, customer: customer!, lines, exchanges: exchangesBody, dairy: dairyBody, discountPaise: discountReq, rateOverrides: hasRateEdit ? rateOverrides : undefined,
-          payments, allowDue: due > 0, payablePaise: payable, offlineAt: new Date().toISOString(), provisionalNo,           // no taxMode: the server uses the branch's
-        }), { label: `${customer!.name} · ${cart.length} item${cart.length > 1 ? 's' : ''}`, amountPaise: payable, provisionalNo });
-        await applyLocalSale(branch!._id, cart, dairyBody);
-        qc.invalidateQueries({ queryKey: ['pos-search'] });
-        const fine = (m: string) => (qData.exchanges as any[]).filter(e => e.metal === m).reduce((s, e) => s + e.fineMg, 0);
-        const showFine = branch!.exchangeDisplay === 'AMOUNT_AND_FINE_WEIGHT';
-        return { provisional: true, number: provisionalNo, payable, due, receipt: {
+      const lines = cart.map(lineBody), due = allowDue && canLeaveDue ? left : 0;
+      const payments = payRows(pay);
+      const meta = { label: `${customer!.name} · ${cart.length} item${cart.length > 1 ? 's' : ''}`, amountPaise: payable };
+      const payload = (provisionalNo: string, offlineAt: string) => buildOfflineSalePayload({
+        branchId: branch!._id, customer: customer!, lines, exchanges: exchangesBody, dairy: dairyBody, discountPaise: discountReq, rateOverrides: hasRateEdit ? rateOverrides : undefined,
+        taxMode: effTax, payments, allowDue: due > 0, payablePaise: payable, offlineAt, provisionalNo });
+      const saveHere = async (offlineAt: string, clientUuid?: string): Promise<Done> => {
+        const provisionalNo = await nextProvisionalNo(), showFine = branch!.exchangeDisplay === 'AMOUNT_AND_FINE_WEIGHT';
+        const fine = (m: string) => ((qData.exchanges ?? []) as any[]).filter(e => e.metal === m).reduce((s, e) => s + e.fineMg, 0);
+        const receipt: ReceiptData = {                      // worked out first: once the bill is saved nothing may fail, or it would be made again
           branchName: branch!.name, branchAddress: branch!.address, provisionalNo, at: new Date(), customer: { name: customer!.name, mobile: customer!.mobile },
-          lines: cart.map(l => ({ name: l.name, qty: l.qty, amountPaise: lineAmount(l.productId) ?? 0 })), totals: t, gst, payments, duePaise: due,
-          ...(showFine && { fineGoldMg: fine('GOLD'), fineSilverMg: fine('SILVER') }) } };
-      }
+          lines: cart.map(l => ({ name: l.name, qty: l.qty, amountPaise: lineAmount(l.productId) ?? 0 })), totals: t, gst, payments, advancePaise: advanceUsed, duePaise: due,
+          ...(showFine && { fineGoldMg: fine('GOLD'), fineSilverMg: fine('SILVER') }) };
+        await enqueue('SALE', payload(provisionalNo, offlineAt), { ...meta, provisionalNo, clientUuid });
+        await applyLocalSale(branch!._id, cart, dairyBody).catch(() => undefined);     // the next download corrects it anyway
+        void qc.invalidateQueries({ queryKey: ['pos-search'] });
+        return { provisional: true, number: provisionalNo, payable, due, receipt };
+      };
+      if (viaQueue) return saveHere(new Date().toISOString());
+
       const extra = { exchanges: exchangesBody, dairy: dairyBody, advancePaise: advanceReq, discountPaise: discountReq, taxMode: effTax, rateOverrides, gold: goldBody, loyaltyPoints: loyaltyPts, metalAccountFineMg: metalFine };
-      let id = draftId;
-      if (id) await api(`/pos/invoices/${id}`, { method: 'PATCH', body: { customerId: customer!._id, lines, ...extra } });
-      else { const d = await api('/pos/invoices', { body: { branchId: branch!._id, customerId: customer!._id, lines, ...extra } }); id = d._id as string; setDraftId(id); }
-      const inv = await api(`/pos/invoices/${id}/finalize`, { body: { payments, ...(allowDue && canLeaveDue && { allowDue: true }) } });
-      return { id: inv._id, number: inv.number, payable: inv.totals.finalPayable, due: inv.duePaise ?? 0 };
+      const timeoutMs = FINISH_TIMEOUT_MS;
+      const r = await finishOnce({
+        draft, newId, onDraft: setDraft,
+        create: clientUuid => api('/pos/invoices', { timeoutMs, body: { branchId: branch!._id, customerId: customer!._id, clientUuid, lines, ...extra } }),
+        update: id => api(`/pos/invoices/${id}`, { timeoutMs, method: 'PATCH', body: { customerId: customer!._id, lines, ...extra } }),
+        hold: (uuid, at) => holdSale(uuid, no => payload(no, at), meta),
+        finalize: id => api(`/pos/invoices/${id}/finalize`, { timeoutMs, body: { payments, ...(due > 0 && { allowDue: true }) } }),
+        release: releaseSale,
+      });
+      if (r.done) return { id: r.invoice._id, number: r.invoice.number, payable: r.invoice.totals.finalPayable, due: r.invoice.duePaise ?? 0 };
+      // No clear answer: the server may have the bill already. Send the same one again from the queue; never make a second.
+      return saveHere(r.pricedAt, r.uuid).catch(() => { throw new Error('The connection was lost while the bill was being finished, so it may already be saved. Look for this customer in Bills before making it again.'); });
     },
     onSuccess: r => setDone(r),
-    onError: e => { if (e instanceof TypeError) setForceLocal(true); },          // connection dropped: the next Finish saves on the device
+    onError: e => { working.current = false; if (e instanceof TypeError) setForceLocal(true); },          // nothing is sold yet: the next Finish saves on the device
   });
+  const finishNow = () => { if (!canFinish || working.current) return; working.current = true; finish.mutate(); };
   const finishError = finish.error instanceof TypeError ? 'No connection to the server. Press Finish again — the bill will be saved on this device and sent later.' : (finish.error as Error | null)?.message;
 
   const reset = () => {
     setCart([]); setCustomer(null); setExRows([]); setDairyRows([]); setAdvText(''); setDiscountText(''); setTaxMode(branch?.gstRegistered === false ? 'NON_GST' : 'GST'); setPay(freshPay()); setAllowDue(false); setRateText({}); setGoldRows([]); setLoyaltyText(''); setMetalText('');
-    setDraftId(null); setDone(null); setNotice(''); finish.reset(); setTimeout(() => searchRef.current?.focus(), 0);
+    working.current = false; setDraft(null); setDone(null); setNotice(''); finish.reset(); setTimeout(() => searchRef.current?.focus(), 0);
   };
 
   const keys = useMemo(() => ({
@@ -218,7 +240,7 @@ export function PosPage() {
     F4: () => { if (!exRows.length) setExRows([newExRow()]); setTimeout(() => exRef.current?.focus(), 0); },
     F5: () => dairyRef.current?.focus(),
     F8: () => payRef.current?.focus(),
-    F9: () => { if (canFinish && !finish.isPending) finish.mutate(); },
+    F9: finishNow,
   }), [canFinish, finish, exRows.length]);
   useHotkeys(done ? {} : keys);
   useEffect(() => {                                           // Enter starts the next bill once this one is saved
@@ -238,6 +260,11 @@ export function PosPage() {
             : 'Working offline — bills are saved on this device and sent when the internet is back.'}
           {forceLocal && online && <button className="ml-3 underline" onClick={() => setForceLocal(false)}>Try online again</button>}
         </div>)}
+
+      {!finish.isPending && cutOff.data?.map(o => (
+        <div key={o.clientUuid} className="border-b border-warn bg-gold-wash px-4 py-2 text-sm text-warn" role="status">
+          The bill of {formatINR(o.amountPaise ?? 0)} for {o.label} was cut off while it was being finished. It is being sent again by itself, so do not make it again. <Link to="/sync" className="underline">See Sync</Link>
+        </div>))}
 
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)_360px]">
         {/* find */}
@@ -297,7 +324,7 @@ export function PosPage() {
               />
             </label>
             <div className="flex justify-between text-xs text-muted"><span>Making charge for this item</span><Money paise={lineMaking(l.productId)} /></div>
-            <HuidPicker productId={l.productId} qty={l.qty} required={!!l.huidRequired} value={l.huids ?? []} offline={local} onChange={huids => setCart(c => c.map(x => (x.productId === l.productId ? { ...x, huids } : x)))} />
+            <HuidPicker productId={l.productId} qty={l.qty} required={!!l.huidRequired} value={l.huids ?? []} offline={local} branchId={branch._id} onChange={huids => setCart(c => c.map(x => (x.productId === l.productId ? { ...x, huids } : x)))} />
           </div>
         </td>
                     <td className="py-3">
@@ -349,14 +376,15 @@ export function PosPage() {
         {/* totals and payment */}
         <section className="flex min-h-0 flex-col overflow-y-auto p-4">
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <button type="button" disabled={queued} onClick={() => setTaxMode('GST')} className={`rounded-md border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed ${gst ? 'border-gold text-gold-deep' : 'border-line bg-surface text-muted'}`}>
+            <button type="button" disabled={!canGst} onClick={() => setTaxMode('GST')} className={`rounded-md border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed ${gst ? 'border-gold text-gold-deep' : 'border-line bg-surface text-muted'}`}>
               GST BILL
             </button>
-            <button type="button" disabled={queued} onClick={() => setTaxMode('NON_GST')} className={`rounded-md border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed ${!gst ? 'border-gold text-gold-deep' : 'border-line bg-surface text-muted'}`}>
+            <button type="button" onClick={() => setTaxMode('NON_GST')} className={`rounded-md border px-3 py-2 text-sm font-medium ${!gst ? 'border-gold text-gold-deep' : 'border-line bg-surface text-muted'}`}>
               WITHOUT GST
             </button>
           </div>
-          <div className="mt-1 text-xs text-muted">{gst ? 'GST will be calculated and GSTIN printed.' : 'No GST will be charged; Bill of Supply.'}{local ? ' · price worked out on this device' : ''}{queued && ' · saved bills use this branch\'s tax setting, so it cannot be changed here'}</div>
+          <div className="mt-1 text-xs text-muted">{gst ? 'GST will be calculated and GSTIN printed.' : 'No GST will be charged; Bill of Supply.'}{local ? ' · price worked out on this device' : ''}{!canGst && ' · this branch is not registered for GST'}</div>
+          {usedGrades.length > 0 && <RateNotice grades={usedGrades.filter(g => !rateOverrides[g])} className="mt-3" />}
           {usedGrades.length > 0 && (
             <div className="mt-3 rounded-md border border-line bg-surface p-3 text-sm">
               <div className="font-medium">Metal rate on this bill <span className="text-xs font-normal text-muted">(₹ per gram)</span></div>
@@ -395,6 +423,7 @@ export function PosPage() {
               placeholder="Enter discount in rupees"
               className="w-full rounded-md border border-line bg-surface px-3 py-2"
             />
+            {staffMax !== null && <span className="mt-1 block text-xs text-muted">You can take off up to {formatINR(staffMax)} on this bill. A lowered making charge counts too.</span>}
           </label>
           <dl className="mt-3 space-y-1 text-sm">
             <Row k="Jewellery" v={t ? t.jewellery : null} />
@@ -420,7 +449,7 @@ export function PosPage() {
               <div className="flex justify-between font-medium"><dt>To collect</dt><dd><Money paise={toCollect} strong /></dd></div>
             </dl>)}
 
-          <div className="mt-6"><PaymentPanel rows={pay} onChange={setPay} payable={toCollect} firstRef={payRef} /></div>
+          <div className="mt-6"><PaymentPanel rows={pay} onChange={setPay} payable={toCollect} firstRef={payRef} upi={branch.upi} upiNote={customer?.name} /></div>
           {canLeaveDue && (
             <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={allowDue} onChange={e => setAllowDue(e.target.checked)} />
               Leave {formatINR(left)} as customer due</label>)}
@@ -428,7 +457,7 @@ export function PosPage() {
           <div className="mt-auto pt-6">
             {!customer && cart.length > 0 && <p className="mb-2 text-sm text-muted">Choose the customer to finish the bill.</p>}
             {finishError && <p className="mb-2 text-sm text-danger" role="alert">{finishError}</p>}
-            <Button variant="primary" className="w-full py-3 text-base" disabled={!canFinish} busy={finish.isPending} onClick={() => finish.mutate()}>
+            <Button variant="primary" className="w-full py-3 text-base" disabled={!canFinish} busy={finish.isPending} onClick={finishNow}>
               {viaQueue ? 'Save bill on this device' : 'Finish bill'} <KeyHint k="F9" />
             </Button>
           </div>
@@ -446,7 +475,7 @@ export function PosPage() {
             <div className="mt-6 flex flex-col gap-2">
               {done.provisional
                 ? <div className="flex items-stretch gap-1"><Button variant="primary" className="flex-1" onClick={() => printProvisional(done.receipt!, provPaper || branch.receiptPaper || 'A5')}>Print provisional receipt</Button>
-                    <select aria-label="Paper size" value={provPaper || branch.receiptPaper || 'A5'} onChange={e => setProvPaper(e.target.value as 'A4' | 'A5')} className="rounded border border-line bg-paper px-2 text-sm text-ink"><option value="A4">A4</option><option value="A5">A5</option></select></div>
+                    <select aria-label="Paper size" value={provPaper || branch.receiptPaper || 'A5'} onChange={e => setProvPaper(e.target.value as Paper)} className="rounded border border-line bg-paper px-2 text-sm text-ink">{PAPERS.map(p => <option key={p} value={p}>{p === '80MM' ? '80 mm' : p}</option>)}</select></div>
                 : <PrintButton kind="invoice" path={`/pos/invoices/${done.id}/pdf`} />}
               <Button onClick={reset} autoFocus>New bill <KeyHint k="Enter" /></Button>
             </div>

@@ -1,13 +1,17 @@
 import { amountInWords } from '../../common/utils/money';
-import { DEFAULT_INVOICE_TEMPLATE, InvoiceTemplateConfig, sanitizeTemplate } from '@ajay/shared';
+import { DEFAULT_INVOICE_TEMPLATE, InvoiceTemplateConfig, Paper, sanitizeTemplate } from '@ajay/shared';
 import { STATE_CODES } from './state-codes';
 
-export type Paper = 'A4' | 'A5';
+export type { Paper };
 export interface DocOpts { symbol: string; font: string; draft?: boolean; paper?: Paper; template?: Partial<InvoiceTemplateConfig> }
 /** Printable width in points (A4 = 595pt, A5 = 420pt wide, i.e. half of A4) and page margins. */
 const LAYOUT = { A4: { width: 539, margins: [28, 28, 28, 44] }, A5: { width: 375, margins: [22, 22, 22, 38] } } as const;
 
-/** Ã¢â€šÂ¹ 1,23,456.00 Ã¢â‚¬â€ symbol is "Ã¢â€šÂ¹" when the embedded font has it, otherwise "Rs.". */
+/** Thermal roll: 80 mm wide with about 72 mm printable, as long as the bill needs. */
+const ROLL = { width: 227, text: 203 };
+const rollPage = (o: DocOpts, scale = 1) => ({ pageSize: { width: ROLL.width, height: 'auto' }, pageMargins: [12, 10, 12, 14], defaultStyle: { font: o.font, fontSize: 8 * scale }, styles });
+
+/** ₹ 1,23,456.00 — symbol is "₹" when the embedded font has it, otherwise "Rs.". */
 export const inr = (paise: number, symbol: string) =>
   `${paise < 0 ? '-' : ''}${symbol} ${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dateStr = (d: any) => new Date(d).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' });
@@ -39,7 +43,7 @@ const styles = {
  */
 export function buildInvoiceDoc(view: any, o: DocOpts) {
   const T = o.template ? sanitizeTemplate(o.template) : DEFAULT_INVOICE_TEMPLATE;      // what the owner chose to change; the defaults are today's invoice
-  const paper: Paper = o.paper ?? 'A4', L = LAYOUT[paper], small = paper === 'A5';
+  const roll = o.paper === '80MM', paper = o.paper === 'A5' ? 'A5' : 'A4', L = LAYOUT[paper], small = paper === 'A5';
   const invoiceInr = (paise: number) => {
     const rupees = Math.round(Math.abs(paise) / 100);
     return `${paise < 0 && rupees > 0 ? '-' : ''}${o.symbol} ${rupees.toLocaleString('en-IN')}`;      // no "-Rs. 0" for a round-off under 50 paise
@@ -84,7 +88,12 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
   // gold entitlement used: weight and purity, valued at this bill's rate for that purity
   for (const g of view.goldRedemptions ?? []) totals.push(row(`Less: Gold entitlement ${(g.goldMg / 1000).toFixed(3)} g ${g.karat}K @ ${ratePg(g.invoiceRatePaise)}/g`, m(-g.valuePaise)));
   if (view.roundOff) totals.push(row('Round off', m(view.roundOff)));
-  totals.push(row(isCN ? 'REFUND DUE' : 'NET PAYABLE', m(view.netPayable), { bold: true, fontSize: 11 }));
+  const back = view.returnSettlement;                          // credit note: how the value was given back
+  totals.push(row(back ? 'VALUE RETURNED' : isCN ? 'REFUND DUE' : 'NET PAYABLE', m(back ? Math.abs(view.netPayable) : view.netPayable), { bold: true, fontSize: 11 }));
+  if (back?.refundPaise) totals.push(row('Paid back', m(back.refundPaise)));
+  if (back?.advancePaise) totals.push(row('Kept as your advance', m(back.advancePaise)));
+  if (back?.duePaise) totals.push(row('Taken off your due', m(back.duePaise)));
+  if (back?.points) totals.push(row(`Loyalty points returned (${back.points})`, m(back.pointsValuePaise)));
   if (view.advanceAdjusted) totals.push(row('Advance adjusted', m(view.advanceAdjusted)));
   if (view.amountReceived) totals.push(row('Amount received', m(view.amountReceived)));
   if (view.balanceDue) totals.push(row('Balance due', m(view.balanceDue), { bold: true }));
@@ -108,6 +117,33 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
     { head: th('Amount', 'right'), w: small ? 46 : 62, cell: i => R(m(i.amount)) },
   ];
   const logo = T.logo ? { image: T.logo, fit: small ? [44, 44] : [60, 60] } : undefined;
+
+  if (roll) {                                                   // the same facts in one narrow column; black only, because the paper is thermal
+    const C = (text: string, extra: object = {}) => ({ text, alignment: 'center', ...extra }), line = { canvas: [{ type: 'line', x1: 0, y1: 2, x2: ROLL.text, y2: 2, lineWidth: 0.7, dash: { length: 2 } }], margin: [0, 2, 0, 4] };
+    const facts = (i: any) => [i.hsn && `HSN ${i.hsn}`, T.columns.karat && gradeOf(i), T.columns.weights === 'BOTH' && i.grossWeightMg ? `Gross ${grams(i.grossWeightMg)} g` : '', T.columns.weights !== 'NONE' && i.netWeightMg ? `Net ${grams(i.netWeightMg)} g` : '',
+      T.columns.ratePerGram && i.ratePerGramPaise ? `Rate ${ratePg(i.ratePerGramPaise)}/g` : '', T.columns.making && i.making !== undefined ? `Making ${ratePg(Math.round(i.making / 100) * 100)}` : ''].filter(Boolean).join(' · ');
+    return {
+      ...rollPage(o, scale), info: { title: `${title} ${doc.number ?? ''}`.trim() },
+      content: [
+        ...(o.draft ? [C('DRAFT - NOT A BILL', { bold: true, fontSize: 11 * scale })] : []),
+        C(shop, { bold: true, fontSize: 12 * scale }), ...(T.tagline ? [C(T.tagline)] : []), ...(br.address ? [C(br.address)] : []), ...T.extraHeaderLines.map(x => C(x)),
+        ...(br.whatsappNumber ? [C(`Mobile: ${br.whatsappNumber}`)] : []), ...(!nonGst && br.gstin ? [C(`GSTIN: ${br.gstin}`, { bold: true })] : []),
+        C(title, { bold: true, fontSize: 10 * scale, margin: [0, 4, 0, 0] }), ...(T.subtitle ? [C(T.subtitle)] : []), line,
+        { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? '-'}`, bold: true }, { text: `Date: ${dateStr(doc.date)}` },
+        ...(nonGst ? [] : [{ text: `Place of supply: ${br.state ?? ''}${code ? ` (${code})` : ''}` }]), ...(doc.againstInvoice ? [{ text: `Against invoice: ${doc.againstInvoice}` }] : []),
+        { text: `Billed to: ${cu?.name ?? 'Walk-in customer'}${cu?.mobile ? `, ${cu.mobile}` : ''}` }, ...(cu?.address ? [{ text: cu.address }] : []), ...(cu?.pan ? [{ text: `PAN: ${cu.pan}` }] : []), ...(cu?.gstin && !nonGst ? [{ text: `GSTIN: ${cu.gstin}` }] : []), line,
+        ...items.map(i => ({ margin: [0, 0, 0, 4], columns: [{ width: '*', stack: [{ text: `${i.name}${(i.qty ?? 1) > 1 ? ` x ${i.qty}` : ''}`, bold: true }, ...(T.columns.sku ? [{ text: i.sku }] : []), { text: facts(i) },
+          ...(T.columns.makingNote && makingNote(i) ? [{ text: makingNote(i) }] : []), ...(i.diamond?.summary ? [{ text: `Stones: ${i.diamond.summary}` }] : []), ...(i.huids?.length ? [{ text: `HUID: ${i.huids.join(', ')}`, bold: true }] : [])] },
+          { width: 62 * scale, text: m(i.amount), alignment: 'right' }] })), line,
+        { table: { widths: ['*', 'auto'], body: totals.map(([k, v]) => [{ ...k, alignment: 'left' }, v]) }, layout: 'noBorders' }, line,
+        ...(T.showAmountInWords ? [{ text: amountInWords(view.netPayable) }] : []), ...(view.remarks ? [{ text: `Remarks: ${view.remarks}` }] : []),
+        ...(nonGst ? [{ text: 'This is a bill of supply. No GST has been charged on this bill.', bold: true, margin: [0, 2, 0, 0] }] : []),
+        ...(T.bankDetails ? [{ text: `Bank details: ${T.bankDetails}`, margin: [0, 3, 0, 0] }] : []), ...(T.termsText ? [{ text: T.termsText, margin: [0, 3, 0, 0] }] : []),
+        ...(T.showQr ? [{ qr: doc.number ?? 'DRAFT', fit: 60, alignment: 'center', margin: [0, 6, 0, 0] }] : []), ...(T.footerNote ? [C(T.footerNote, { bold: true, margin: [0, 6, 0, 0] })] : []),
+        { text: `For ${shop}`, alignment: 'right', bold: true, margin: [0, 8, 0, 0] }, { text: T.signatureRight, alignment: 'right', margin: [0, 16, 0, 0] },
+      ],
+    };
+  }
 
   return {
     pageSize: paper, pageMargins: [...L.margins], defaultStyle: { font: o.font, fontSize: (small ? 7.5 : 9) * scale }, styles: st,
@@ -135,7 +171,9 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
           ...(T.showCustomerId && cu?.id ? [{ text: `Customer ID: ${cu.id}` }] : []),
           { text: cu?.name ?? 'Walk-in customer', bold: true },
           ...(cu?.mobile ? [{ text: `Mobile: ${cu.mobile}` }] : []),
-          ...(cu?.address ? [{ text: cu.address }] : [])] },
+          ...(cu?.address ? [{ text: cu.address }] : []),
+          ...(cu?.pan ? [{ text: `PAN: ${cu.pan}` }] : []),
+          ...(cu?.gstin && !nonGst ? [{ text: `GSTIN: ${cu.gstin}`, bold: true }] : [])] },
         { width: 'auto', stack: [
           { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? '-'}`, bold: true, alignment: 'right' },
           { text: `Date: ${dateStr(doc.date)}`, alignment: 'right' },
@@ -165,7 +203,16 @@ export interface ReceiptData {
 
 /** Receipt (dairy collection, advance, due payment): A5 (half of A4) by default, A4 on request. Amounts only. */
 export function buildReceiptDoc(r: ReceiptData, o: DocOpts) {
-  const paper: Paper = o.paper ?? 'A5', W = paper === 'A4' ? 539 : 364;
+  const paper = o.paper === 'A4' ? 'A4' : 'A5', W = paper === 'A4' ? 539 : 364;
+  if (o.paper === '80MM') {
+    const line = { canvas: [{ type: 'line', x1: 0, y1: 2, x2: ROLL.text, y2: 2, lineWidth: 0.7, dash: { length: 2 } }], margin: [0, 2, 0, 4] }, C = (text: string, extra: object = {}) => ({ text, alignment: 'center', ...extra });
+    return { ...rollPage(o), info: { title: `${r.title} ${r.receiptNo}` }, content: [
+      C(r.branch.name, { bold: true, fontSize: 12 }), ...(r.branch.address ? [C(r.branch.address)] : []), ...(r.branch.gstin ? [C(`GSTIN: ${r.branch.gstin}`)] : []), C(r.title, { bold: true, fontSize: 10, margin: [0, 4, 0, 0] }), line,
+      { text: `Receipt no: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}` }, { text: `Received from: ${r.customer.name}${r.customer.mobile ? ` (${r.customer.mobile})` : ''}` }, line,
+      { table: { widths: ['*', 'auto'], body: r.rows.map(([k, v]) => [k, { text: v, alignment: 'right' }]) }, layout: 'noBorders' }, line,
+      { text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 10 }, { text: amountInWords(r.amountPaise) },
+      { text: `For ${r.branch.name}`, alignment: 'right', bold: true, margin: [0, 8, 0, 0] }, { text: 'Authorised signatory', alignment: 'right', margin: [0, 16, 0, 0] } ] };
+  }
   return {
     pageSize: paper, pageMargins: [28, 28, 28, 28], defaultStyle: { font: o.font, fontSize: paper === 'A4' ? 11 : 10 }, styles,
     info: { title: `${r.title} ${r.receiptNo}` },

@@ -7,6 +7,7 @@ import { dateTimeIST, formatINR, rupeesToPaise } from '@/lib/format';
 import { useBranches } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Field';
+import { RateNotice } from './RateNotice';
 import { GRADES, KIND_LABEL, RateKind, useRates, type Grade } from './useRates';
 
 const gradeLabel = (metal: string, karat?: number) => (metal === 'GOLD' ? `Gold ${karat}K` : 'Silver');
@@ -21,6 +22,8 @@ export function RatesPage() {
       <p className="mt-1 text-sm text-muted">
         Per gram. Selling rates price new bills, the old-metal rate values exchanged gold and silver, and the supplier rate converts cash to fine weight.
       </p>
+
+      <RateNotice className="mt-4" />
 
       <h2 className="mt-6 font-medium">Head-office rates <span className="text-xs font-normal text-muted">(used by every branch that has no rate of its own)</span></h2>
       <p className="text-sm text-muted">{canSet ? 'Click a rate to change it. The new rate reaches all branches without their own rate.' : 'Only the admin can change head-office rates.'}</p>

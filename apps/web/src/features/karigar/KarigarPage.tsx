@@ -6,8 +6,11 @@ import { useActiveBranch } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
+import { PayModeOptions } from '@/components/ui/PayMode';
 import { num } from '@/features/pos/types';
 import { mgOf } from '@/features/suppliers/bits';
+import { useSaveOnce } from '@/offline/saveOnce';
 
 const KIND: Record<string, string> = { ISSUE: 'Metal given', RECEIPT: 'Goods received', RETURN: 'Metal returned', PAYMENT: 'Labour paid' };
 const Bal = ({ label, value, good }: { label: string; value: string; good?: string }) => <div className="rounded-lg border border-line bg-paper p-4"><div className="text-sm text-muted">{label}</div><div className="mt-1 text-xl font-semibold num">{value}</div>{good && <div className="text-xs text-muted">{good}</div>}</div>;
@@ -94,7 +97,8 @@ function KarigarDetail({ id, onClose, onChanged }: { id: string; onClose: () => 
 
 function NewJob({ karigarId, branchId, onClose, onDone }: { karigarId: string; branchId?: string; onClose: () => void; onDone: (j: any) => void }) {
   const [description, setD] = useState(''), [due, setDue] = useState('');
-  const m = useMutation({ mutationFn: () => api<any>('/karigar-jobs', { body: { karigarId, branchId, description: description.trim(), ...(due && { dueDate: due }) } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/karigar-jobs', key: `/karigar-jobs:${karigarId}`, body: () => ({ karigarId, branchId, description: description.trim(), ...(due && { dueDate: due }) }), text: () => `Karigar job: ${description.trim()}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="New job" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="New job" onClose={onClose}>
       <Field label="What is being made"><Input autoFocus value={description} onChange={e => setD(e.target.value)} placeholder="e.g. 10 plain chains, 22K" /></Field><Field label="Due date (optional)"><Input type="date" min={todayIST()} value={due} onChange={e => setDue(e.target.value)} /></Field>
@@ -104,11 +108,12 @@ function NewJob({ karigarId, branchId, onClose, onDone }: { karigarId: string; b
 }
 function PayLabour({ karigarId, branchId, owed, onClose, onDone }: { karigarId: string; branchId?: string; owed: number; onClose: () => void; onDone: () => void }) {
   const [amount, setAmount] = useState(''), [mode, setMode] = useState('CASH');
-  const m = useMutation({ mutationFn: () => api(`/karigars/${karigarId}/pay`, { body: { branchId, amountPaise: rupeesToPaise(num(amount)), mode } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: `/karigars/${karigarId}/pay`, body: () => ({ branchId, amountPaise: rupeesToPaise(num(amount)), mode }), text: () => `Labour paid to a karigar: ${formatINR(rupeesToPaise(num(amount)))} (${mode})`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Pay labour" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Pay labour" onClose={onClose}>
       <p className="text-sm text-muted">Owed now: {formatINR(owed)}. Paying more is recorded as an advance.</p>
-      <div className="grid grid-cols-2 gap-3"><Field label="Amount ₹"><Input autoFocus inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></Field><Field label="By"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="CARD">Card</option></select></Field></div>
+      <div className="grid grid-cols-2 gap-3"><Field label="Amount ₹"><Input autoFocus inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></Field><Field label="By"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><PayModeOptions /></select></Field></div>
       {m.error && <p className="text-sm text-danger" role="alert">{(m.error as Error).message}</p>}
       <Button variant="primary" className="w-full" busy={m.isPending} disabled={!branchId || num(amount) < 1} onClick={() => m.mutate()}>Save payment</Button>
     </Modal>);
@@ -141,8 +146,9 @@ function Move({ kind, jobId, onClose, onDone }: { kind: 'issue' | 'receive' | 'r
   const [metal, setMetal] = useState('GOLD'), [karat, setKarat] = useState('22'), [purity, setPurity] = useState('92.5'), [net, setNet] = useState(''), [raw, setRaw] = useState(false), [labour, setLabour] = useState(''), [cat, setCat] = useState(''), [pieces, setPieces] = useState(''), [note, setNote] = useState('');
   const body = () => ({ metal, ...(metal === 'GOLD' ? { karat: Number(karat) } : { purityPct: num(purity) }), netMg: mgOf(net), ...(note && { note }),
     ...(kind === 'issue' && { fromRawStock: raw }), ...(kind === 'return' && { toRawStock: raw }), ...(kind === 'receive' && { ...(labour && { labourPaise: rupeesToPaise(num(labour)) }), categoryId: cat, pieces: Math.round(num(pieces)) }) });
-  const m = useMutation({ mutationFn: () => api(`/karigar-jobs/${jobId}/${kind}`, { body: body() }), onSuccess: onDone });
   const title = { issue: 'Give metal to the karigar', receive: 'Receive finished goods', return: 'Metal returned by the karigar' }[kind];
+  const m = useSaveOnce({ path: `/karigar-jobs/${jobId}/${kind}`, body, text: () => `${title}: ${grams(mgOf(net))} ${metal.toLowerCase()}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title={title} u={m.unsure} onClose={onClose} />;
   return (
     <Modal title={title} onClose={onClose}>
       <div className="grid grid-cols-2 gap-3"><Field label="Metal"><select className={inputCls} value={metal} onChange={e => setMetal(e.target.value)}><option value="GOLD">Gold</option><option value="SILVER">Silver</option></select></Field>

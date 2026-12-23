@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { appendOnly } from '../../common/utils/append-only';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 export type GoldType = 'DAIRY_CONVERSION' | 'LOCKED_ADVANCE';
 
@@ -33,7 +34,7 @@ export class GoldEntitlement {
   @Prop({ type: Object, required: true }) source: {
     kind: 'DAIRY' | 'PAYMENT' | 'ADVANCE_BALANCE';
     schemeId?: string; schemeNo?: string; forfeitedBonus?: boolean;   // DAIRY
-    mode?: 'CASH' | 'UPI' | 'CARD'; ref?: string;                      // PAYMENT
+    mode?: PayMode; ref?: string;                      // PAYMENT
   };
   @Prop() note?: string;
   @Prop({ unique: true, sparse: true }) requestId?: string;           // double-click / retry guard
@@ -41,7 +42,7 @@ export class GoldEntitlement {
   @Prop() reversedAt?: Date;
   @Prop({ type: Types.ObjectId }) reversedBy?: Types.ObjectId;
   @Prop() reverseReason?: string;
-  @Prop({ enum: ['CASH', 'UPI', 'CARD'] }) refundMode?: 'CASH' | 'UPI' | 'CARD';          // how the money was handed back on reversal
+  @Prop({ enum: PAY_MODES }) refundMode?: PayMode;          // how the money was handed back on reversal
   createdAt: Date;
 }
 export const GoldEntitlementSchema = SchemaFactory.createForClass(GoldEntitlement);

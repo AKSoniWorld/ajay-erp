@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { escapeRegex } from '../../common/dto/page-query.dto';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
 import { BranchStock, MovementType, StockMovement } from './stock.schema';
@@ -61,10 +62,10 @@ export class InventoryService {
   }
 
   /** Manual opening stock / correction (inventory.write). */
-  async adjust(dto: { productId: string; branchId: string; qty: number; type: 'OPENING' | 'ADJUST'; note?: string }, actorId: string) {
+  async adjust(dto: { productId: string; branchId: string; qty: number; type: 'OPENING' | 'ADJUST'; note?: string; requestId?: string }, actorId: string) {
     if (!(await this.products.exists({ _id: dto.productId }))) throw new NotFoundException('Product not found');
     await this.branches.assertAllExist([dto.branchId]);
-    return this.conn.transaction(session => this.move({ ...dto, refType: 'MANUAL', actorId }, session));
+    return saveOnce(this.conn, 'stock-adjust', dto, session => this.move({ ...dto, refType: 'MANUAL', actorId }, session));
   }
 
   async stockList(scope: string[] | undefined, q: string | undefined, page: number, limit: number, branchId?: string) {

@@ -25,11 +25,13 @@ export class SupplierPaymentDto {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   /** What this cash settles: CASH owed (default), or fine GOLD / SILVER owed — converted at the current 24K gold / silver market rate. */
   @IsOptional() @IsIn(['CASH', 'GOLD', 'SILVER']) settles?: 'CASH' | 'GOLD' | 'SILVER';
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class SupplierAdjustDto {
   @IsIn(['INCREASE', 'DECREASE']) type: 'INCREASE' | 'DECREASE';   // INCREASE = we owe more
   @IsInt() @Min(1) amountPaise: number;
   @IsString() @MinLength(3) reason: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 
 import { BulkLotFieldsDto } from '../../bulk/dto/bulk.dto';
@@ -58,6 +60,7 @@ export class CreatePurchaseDto {
   @IsOptional() @IsInt() @Min(0) gstPaise?: number;
   @IsOptional() @ValidateNested() @Type(() => InitialPaymentDto) payment?: InitialPaymentDto;
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class CancelPurchaseDto { @IsString() @MinLength(3) reason: string; }
 export class PurchaseQueryDto extends PageQueryDto {
@@ -76,6 +79,7 @@ export class MetalPaymentDto {
   @IsOptional() @IsBoolean() fromRawInventory?: boolean;                  // take it out of the branch's raw (old) metal stock
   @IsOptional() @IsString() @MaxLength(60) ref?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 /** "Rate cut": turn a cash balance into fine weight (or back) at the current market rate. */
 export class ConvertDto {
@@ -83,6 +87,7 @@ export class ConvertDto {
   @IsIn(['GOLD', 'SILVER']) metal: 'GOLD' | 'SILVER';
   @IsOptional() @IsInt() @Min(1) amountPaise?: number;                    // for CASH_TO_FINE
   @IsOptional() @IsInt() @Min(1) fineMg?: number;                         // for FINE_TO_CASH
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class SupplierStatementQueryDto extends PageQueryDto {
   @IsOptional() @IsIn(['CASH', 'GOLD', 'SILVER']) account?: 'CASH' | 'GOLD' | 'SILVER';

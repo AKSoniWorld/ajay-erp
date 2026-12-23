@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/com
 import { AuthUser } from '@ajay/shared';
 import { CurrentUser, RequirePermission } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
-import { CreateTransferDto, TransferNoteDto, TransferQueryDto, TransferReasonDto } from './dto/transfer.dto';
+import { CreateTransferDto, DispatchDto, TransferNoteDto, TransferQueryDto, TransferReasonDto } from './dto/transfer.dto';
 import { TransfersService } from './transfers.service';
 
 const Id = () => Param('id', ParseObjectIdPipe);
@@ -30,7 +30,7 @@ export class TransfersController {
   cancel(@Id() id: string, @Body() dto: TransferReasonDto, @CurrentUser() u: AuthUser) { return this.svc.cancel(id, dto.reason, u); }
 
   @Post(':id/dispatch') @HttpCode(200) @RequirePermission('transfer.create')
-  dispatch(@Id() id: string, @Body() dto: TransferNoteDto, @CurrentUser() u: AuthUser) { return this.svc.dispatch(id, dto.note, u); }
+  dispatch(@Id() id: string, @Body() dto: DispatchDto, @CurrentUser() u: AuthUser) { return this.svc.dispatch(id, dto, u); }
 
   @Post(':id/receive') @HttpCode(200) @RequirePermission('transfer.create')
   receive(@Id() id: string, @Body() dto: TransferNoteDto, @CurrentUser() u: AuthUser) { return this.svc.receive(id, dto.note, u); }

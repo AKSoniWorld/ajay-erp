@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { appendOnly } from '../../common/utils/append-only';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 export interface PledgedItem { description: string; metal: 'GOLD' | 'SILVER'; karat?: number; purityPct: number; grossMg: number; netMg: number; valuePaise: number }
 
@@ -43,7 +44,7 @@ export class LoanTxn {
   @Prop({ type: Types.ObjectId }) customerId?: Types.ObjectId;
   @Prop({ required: true, enum: ['DISBURSE', 'INTEREST', 'PRINCIPAL', 'RELEASE', 'DEFAULT'] }) kind: LoanTxnKind;
   @Prop({ default: 0 }) amountPaise: number;
-  @Prop({ enum: ['CASH', 'UPI', 'CARD'] }) mode?: 'CASH' | 'UPI' | 'CARD';
+  @Prop({ enum: PAY_MODES }) mode?: PayMode;
   @Prop() voucherNo?: string;
   @Prop() asOf?: string;                          // the date interest was posted up to for this entry
   @Prop() principalAfterPaise?: number;

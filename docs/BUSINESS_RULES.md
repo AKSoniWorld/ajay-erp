@@ -1,6 +1,6 @@
 # Business rules — what the system does and why
 
-These are the decisions you gave while specifying the system, as the code applies them. If a rule here is wrong for the shop, tell the developer **before** go-live: several (rounding, GST type, old-metal rate, dairy, cash limit) are enforced on the server and in the printed papers.
+These are the decisions you gave while specifying the system, as the code applies them. If a rule here is wrong for the shop, tell the developer **before** go-live: several (rounding, GST type, old-metal rate, dairy, staff discount limit) are enforced on the server and in the printed papers.
 
 ## 1. Money, weight, rounding
 - Currency is ₹ (INR) only. Amounts are stored as whole **paise**; weights as whole **milligrams**. Nothing is stored as a decimal, so there are no rounding drifts.
@@ -17,14 +17,23 @@ These are the decisions you gave while specifying the system, as the code applie
 - Metal value = **net weight × the rate of the piece's grade**. Gold uses its karat's rate (24K 100%, 22K 91.6%, 18K 75%); silver uses the silver rate.
 - Making charge on net weight: **₹ per gram**, a **flat ₹ amount per piece**, or a **% of the metal value**.
 - Stone / diamond value is added as entered.
-- Jewellery + making (+ GST if the branch is registered) − old metal − dairy savings used = net payable (then rounded). Advance held for the customer is applied as a *payment*, not a price change.
+- Jewellery + making (+ GST on a GST bill) − old metal − dairy savings used = net payable (then rounded). Advance held for the customer is applied as a *payment*, not a price change.
 
 ## 4. GST and the two kinds of bill
-- The **branch** decides: a **GST-registered** branch issues a **GST tax invoice** (3% as CGST + SGST); an **unregistered** branch issues a **bill of supply** (no GST, its own numbering, titled BILL OF SUPPLY).
-- There is no per-bill choice. Only the Admin can change a branch's registration (audited). Reports keep the two kinds separate. *(A request to choose "no GST" per customer bill was declined: that would be tax evasion.)*
-- **Paper**: bills and credit notes print on **A4** by default, receipts (advance, dues, dairy) on **A5** (half of A4). Each branch sets its defaults (Branches → *Paper for printouts*) and the cashier can pick A4 or A5 for any single print. The content is identical on both sizes; customer papers never show old-metal weights, purity or rate on either.
-- Bill numbers: `PREFIX-FY-000001` for GST invoices and `PREFIX-BS-…` for bills of supply, in sequence per branch.
-- A finished bill is **sealed** (hash) and never edited. Mistakes are corrected by a **credit note** (Owner/Admin, with a reason), which brings the stock back and records the refund. Bills that used old metal, dairy savings, advance, or left a due cannot be reversed automatically — handle those by hand.
+- **GST-registered branch: the person who makes the bill chooses, bill by bill.** Sales staff, the owner and the admin can all choose **GST bill** (the default: a GST tax invoice, 3% as CGST + SGST) or **Without GST** (a bill of supply: no GST, its own numbering, titled BILL OF SUPPLY). *(Decided by the shop, December 2026. It replaces the earlier rule that a registered branch had no choice.)*
+- **Unregistered branch:** always a bill of supply. GST cannot be chosen there.
+- The choice is stored on the bill with the name of the person who made it, cannot be changed once the bill is finished, and works the same on the web till, on the phone app and without internet. Reports and the GST summary keep the two kinds apart, so the accountant can see every bill made without GST. The system does not judge whether a sale may be billed without GST; that is for the shop and its CA.
+- Only the Admin can change a branch's registration (audited).
+- **Paper**: bills and credit notes print on **A4** by default, receipts (advance, dues, dairy) on **A5** (half of A4). **80 mm thermal roll** can be chosen for both. Each branch sets its defaults (Branches → *Paper for printouts*) and the cashier can pick another paper for any single print. The facts are the same on every paper; customer papers never show old-metal weights, purity or rate.
+- Bill numbers: `PREFIX-FY-000001` for GST invoices and `PREFIX-BS-…` for bills of supply, in sequence per branch. The number belongs to the financial year of the bill's own date: a bill made offline on 31 March and sent on 1 April is numbered in the old year.
+- A finished bill is **sealed** (hash) and never edited. Mistakes are corrected by a **credit note** (Owner/Admin, with a reason), for the whole bill or for some of its items, as often as needed until everything is back. The pieces (with their HUID and stones) go back into stock.
+  - **Value:** taken from the bill itself: its rate, and the item's share of the discount and GST. Today's rate plays no part. All credit notes of a bill together come to exactly that bill.
+  - **Order:** what is still unpaid of that bill comes off the customer's due first. The rest is paid back (cash, UPI, card, bank or cheque), kept as the customer's **advance** for the next bill, or taken off other dues.
+  - **Old gold, dairy savings, gold saved earlier, metal account and advance** used on the bill stay used. Their value is part of the amount that is paid back or kept as advance. Old gold is never given back as metal.
+  - **Loyalty points** that were used come back as points, not as money. Points the items had earned are taken off again.
+  - **HUID:** when only some of the pieces come back, the HUID of each returned piece is chosen.
+  - An **exchange** is a return kept as advance, followed by a new bill that uses the advance.
+- **Staff discount limit**: the most that sales staff may take off one bill, set per branch by the **admin** (any branch, or all at once) or by that branch's **owner** (*Money → Staff discount limit*). It can be a percent of the full price with GST, an amount, or both (then the lower one counts); 0 means no discount; empty means no limit. A making charge set below the item's own counts as discount too. Owner and admin have no limit. The till and the phone show the limit and refuse more; a bill made offline above the limit (for example because the limit was lowered meanwhile) is kept for the owner to decide. Every change of the limit is in the audit trail.
 
 ## 5. Old gold and silver (exchange)
 - Fine weight = **net weight × purity %**. Value = fine weight × the **EXCHANGE** rate (gold: 22K gold exchange rate; silver: silver exchange rate). The rate is the Admin's, never typed by the cashier.
@@ -40,8 +49,8 @@ These are the decisions you gave while specifying the system, as the code applie
 ## 7. Customer accounts (kept separately)
 **Advance** (money we hold), **Due** (money they owe), **Dairy**, **Purchases** (net of returns) and **Old metal** (internal). A due arises only when an Owner or the Admin allows a bill to be part-paid; sales staff cannot leave a due. Each receipt is numbered. Only the Admin can correct or write off a balance.
 
-## 8. NO Cash limit
-Cash received from one customer in one day — bill payments, dairy instalments, advances and dues **together** — HAS NO Cash limit
+## 8. No cash limit
+The system sets no limit on cash received from a customer, and shows no warning for large amounts. *(Decided by the shop after talking to its CA, December 2026.)* Only a cash **loan** of ₹20,000 or more asks for a confirmation (see Loans).
 
 ## 9. Suppliers
 - Three separate balances: **cash**, **fine gold**, **fine silver**. Positive = we owe them; negative = they owe us (paid ahead).
@@ -49,27 +58,35 @@ Cash received from one customer in one day — bill payments, dairy instalments,
 - We pay in **cash**, or in **metal** (fine weight, or net × purity; optionally taken out of the branch's old-metal stock).
 - **Rate cut**: cash owed can be turned into fine weight owed, or back, at the **MARKET** rate on that day.
 - A purchase adds stock to a branch. It can be cancelled by the Admin only while that stock is still there.
-- *Wastage on supplier work was asked about and is not implemented — see Open questions.*
+- **Wastage** of a supplier is not calculated (left out for now, December 2026). Fine weight owed is net weight × purity. The admin can enter an agreed wastage as a correction on the supplier's account.
+- A payment by **bank** is in the day book, the daily cash report and the *UPI, card and bank book*, like cash, UPI and card. It never counts as cash in the drawer.
 
 ## 10. Stock and transfers
 - Stock changes only through recorded movements (opening, purchase, sale, transfer, return, count correction). Counts are corrected by typing the real count with a reason.
 - A **transfer** goes: waiting for approval → approved → sent → received. Stock leaves the sending branch when it is **sent** and reaches the other branch only when it is **received**. The whole quantity must be received; shortages are fixed by a count correction.
+- **HUIDs travel with their pieces.** When the goods are handed over, the sender chooses which HUIDs go (nothing to choose when all pieces go or none has a HUID). On the way they cannot be sold. Once received they belong to the new branch, which can bill them on the till and on the phone.
 - A bill made offline may take stock below zero; it is allowed and flagged so someone counts it.
 
 ## 11. QR tags
 QR only (no barcode). The QR holds `AJ:<SKU>`. Tag sizes 40×25 mm and 50×25 mm. Tags show short name, SKU, karat/purity, gross and net weight, and the branch.
 
 ## 12. Who can do what
-Admin: everything, all branches. Owner (own branches): bills, products, stock, transfers (create **and** approve), purchases, suppliers, dairy (create and collect), credit notes, reports for the branch. Sales staff: make bills, collect dairy instalments, see products and their own bills and sales. Admin only: rates, branches, staff, audit trail, head-office overview, all-branch reports, dairy/customer/supplier balance corrections, purchase cancellation. Exact table: `packages/shared/src/index.ts`.
+Admin: everything, all branches. Owner (own branches): bills, products, stock, transfers (create **and** approve), purchases, suppliers, dairy (create and collect), credit notes, reports for the branch. Sales staff: make bills (GST or without GST, discount up to the branch's limit), collect dairy instalments, see products and their own bills and sales. Admin only: head-office rates, branches, staff, audit trail, head-office overview, all-branch reports, dairy/customer/supplier balance corrections, purchase cancellation. Exact table: `packages/shared/src/index.ts`.
 
 ## 13. Public catalog
-NO METAL prices, making charges, costs or exact quantities ever leave the server for the public pages. Customers see the piece, its karat and weight AND TOTAL PRICE, which shop has it, and a WhatsApp button.
+NO METAL prices, making charges, costs or exact quantities ever leave the server for the public pages. Customers see the piece, its karat and weight, which shop has it, and a WhatsApp button. No price is shown: it follows the day's rate and is quoted on request.
 
-## Open questions (not decided yet)
-1. **Wastage** on supplier work: should it be tracked (a % added to what we owe in fine metal)? Not built.: LETS BUILD
-2. **Hindi labels** for the counter screens: not built; fonts and layout are ready. : REQUIRED
-3. **Dairy instalments offline**: the server can accept them later, the screen currently needs the internet.: LETS BUILD
-5. **Thermal bill printing**: bills and receipts are A4/A5 PDFs; no 80 mm receipt printer route.: LETS BUILD
+## Decided in December 2026
+1. **Wastage** on supplier work: not calculated, left out for now (section 9).
+2. **Hindi labels**: not required. The screens stay in English with a few common words such as *Jama* and *Baaki*.
+3. **Dairy instalments offline**: built (see *Offline bills and dairy instalments*).
+4. **Thermal bill printing** on 80 mm paper: built (section 4).
+5. **PAN** of a customer: an optional field. When it is filled in, it is printed on that customer's bills. It is hidden in the audit trail and is not part of the copy that phones and tills keep for offline use.
+6. **GSTIN** of a customer: an optional field for customers who buy for a business. Its check character is verified, and it must fit the PAN when both are filled in. It is printed on that customer's **GST** bills only.
+7. **Bank or cheque** is a way of paying everywhere money is taken or given: bills, dues, advances, refunds, dairy, gold, loans, karigar. The cheque or transfer number is optional and is kept with the payment. It is not drawer cash.
+8. **Returns** of single items, and of bills with old gold, dairy savings, advance, points or a due: built (section 4).
+9. **Today's rate:** when a selling rate was last set before today, the owner, the staff and the phones see a reminder. It **only reminds**: bills can still be made. The admin (or the branch owner, for the branch's own rate) can confirm *The rate is the same today* with one press.
+10. **UPI ID:** each branch has one, set by the admin or the branch owner, never by sales staff. Bills show a QR with this ID and the exact amount. The system cannot see whether the money arrived: check the bank's message or sound box before finishing the bill.
 
 ## Making charge, metal rate on the bill, branch rates
 
@@ -87,7 +104,7 @@ Two separate transaction types, one result: a **gold entitlement** (a lot of 22K
 - **Gold rate-locked advance** (`gold.convert`): money received now (cash/UPI/card) or part of the ordinary advance already held is locked at the branch's current selling rate. The money is recorded on the entitlement; no second advance balance is created.
 - **Rate and grams are a permanent snapshot.** grams = money ÷ rate, rounded down to whole milligrams. Money too small for another mg stays where it was (dairy scheme / advance). The owner sees the rate and grams before confirming and the server refuses if the rate moved meanwhile.
 - **On a bill** (`gold.redeem`): grams are taken from a lot and valued at the bill's own rate for that purity, so the customer keeps the benefit of the locked weight. Only gold of the same purity that is on the bill can be offset. Making charges, GST and other charges are calculated as usual on the full jewellery value; gold only reduces the payable. Partial use is allowed; each lot shows what is left.
-- **Safety:** lots are debited with guarded atomic updates inside the invoice transaction, so the same gold can never be used twice or over-used. Finalized bills keep the lot, locked rate, bill rate and value, and are never re-priced. Bills that used gold cannot be credited automatically; an admin gives the gold back with a lot adjustment.
+- **Safety:** lots are debited with guarded atomic updates inside the invoice transaction, so the same gold can never be used twice or over-used. Finalized bills keep the lot, locked rate, bill rate and value, and are never re-priced. When such a bill is returned, the value of the gold on that bill is paid back or kept as advance (section 4); the lot stays used.
 - **Admin only** (`gold.reverse`): reverse an unused entitlement (money goes back to dairy/advance, or is refunded) and correct the gold left in a lot. Every step is in the immutable gold ledger with date, branch, user, invoice.
 - Used at any branch (like dairy); each entry records the branch where it happened.
 
@@ -102,10 +119,10 @@ Two separate transaction types, one result: a **gold entitlement** (a lot of 22K
 
 ## HUID, loyalty, day book, loans, karigar, SMS and reminders
 
-- **HUID**: each hallmarked piece has a 6-character HUID, registered (owner/admin, Stock page → HUID) up to the number of pieces held. HUID is optional for every product: HUIDs can be recorded for any item and picked on a bill, and nothing is blocked by default. Only an item the owner explicitly marks *Make HUID compulsory on the bill* cannot be billed without one HUID per piece. Either way the bill stores and prints the HUIDs that were chosen. Finalizing marks each HUID SOLD (once); a credit note puts it back in stock. A HUID belongs to its product, not to a branch: it can be sold wherever the piece is.
-- **Loyalty points**: earned on a bill's taxable value (default 1 point per ₹100) when it is finalized; used on a later bill like a dairy/gold adjustment — after tax, so GST and making are unchanged. Defaults: 1 point = ₹1, at least 100 points, at most 20% of a bill (admin can change). Points are an immutable ledger with a guarded balance; a credit note takes back the points the bill earned (as far as still held). Bills that *used* points cannot be credited automatically; an admin adjusts.
+- **HUID**: each hallmarked piece has a 6-character HUID, registered (owner/admin, Stock page → HUID) up to the number of pieces held. HUID is optional for every product: HUIDs can be recorded for any item and picked on a bill, and nothing is blocked by default. Only an item the owner explicitly marks *Make HUID compulsory on the bill* cannot be billed without one HUID per piece. Either way the bill stores and prints the HUIDs that were chosen. Finalizing marks each HUID SOLD (once); a credit note puts it back in stock. A HUID belongs to the branch that holds the piece and moves with a transfer (section 10). For a piece that was transferred before this was so, type its HUID at the new branch (Stock → HUID): it is brought over, for as many pieces as that branch holds.
+- **Loyalty points**: earned on a bill's taxable value (default 1 point per ₹100) when it is finalized; used on a later bill like a dairy/gold adjustment — after tax, so GST and making are unchanged. Defaults: 1 point = ₹1, at least 100 points, at most 20% of a bill (admin can change). Points are an immutable ledger with a guarded balance; a credit note takes back the points the bill earned (as far as still held). When a bill that *used* points is returned, those points come back.
 - **Day book**: a read-only view over every money movement — bills and refunds, customer advance/refund/due payments, dairy instalments, supplier payments, gold rate-locked advances, loans, karigar payments and cash entries. Nothing is stored twice.
-- **Daily cash report**: opening cash (set once per branch) + cash received − cash paid = expected closing; UPI and card are shown but are not drawer cash. The owner records the counted cash and the difference for the day. Shop expenses and cash put in/taken out are entered as cash entries with voucher numbers (void only; an admin must void on a closed day).
+- **Daily cash report**: opening cash (set once per branch) + cash received − cash paid = expected closing; UPI, card and bank are shown but are not drawer cash. The owner records the counted cash and the difference for the day. Shop expenses and cash put in/taken out are entered as cash entries with voucher numbers (void only). **A closed day** takes no new entry and no void from the owner; only the admin can do that. If the expected cash of a closed day changes anyway (an admin's entry, or a bill made offline that day and sent later), the report says by how much, and the day can be counted and closed again.
 - **Loans against jewellery** (owner/admin): items are pledged with an appraised value; the loan is at most 75% of it (configurable). Simple interest per month on a 30-day month on the principal outstanding, posted whenever money moves, so paying principal lowers the interest from that day. Payments go to interest due, then principal; items are released only when nothing is owed. A cash loan of ₹20,000 or more needs an explicit confirmation. Admin can mark a loan defaulted (items stay held).
 - **Karigar job work** (owner/admin): metal is issued to a karigar for a job (optionally out of raw metal stock), finished goods are received with the labour charge (optionally into a combined stock lot), unused metal is returned, labour is paid. Everything is in fine weight; when a job is closed the wastage (given − goods back − returned) is fixed.
 - **SMS**: customers' birthday/anniversary greetings go out automatically at 09:00 IST (once per customer per year); reminders about dairy instalments, dues and loans are sent by the owner from the Reminders page. Opted-out customers and invalid numbers are recorded as "not sent". With no gateway configured, messages are queued and shown but not sent.
@@ -114,9 +131,17 @@ Two separate transaction types, one result: a **gold entitlement** (a lot of 22K
 ### SMS gateway settings (environment)
 `SMS_PROVIDER=HTTP` and `SMS_GATEWAY_URL` (placeholders `{{to}} {{message}} {{templateId}} {{sender}}`), `SMS_GATEWAY_METHOD`, `SMS_GATEWAY_HEADERS` (JSON), `SMS_GATEWAY_BODY`, `SMS_GATEWAY_CONTENT_TYPE`, `SMS_SENDER_ID`, `SMS_SUCCESS_REGEX`. `SMS_PROVIDER=CONSOLE` only logs (development). Other: `SHOP_NAME`, `SCHEDULER_ENABLED`, `LOAN_MAX_LTV_PCT`, `LOAN_CASH_LIMIT_PAISE`.
 
-## Offline bills and tax mode
+## Offline bills and dairy instalments
 
-A bill saved on a till while offline never carries a tax mode: the server decides GST / without GST from the branch's setting and refuses a bill that names one, so a device cannot choose how a sale is taxed. The till therefore prices offline bills (and bills for a customer created offline) with the branch's tax mode and locks the GST toggle while doing so. Bills saved by an older version of the till (which did name a tax mode and were refused) are repaired automatically: the field is dropped and the bill is re-sent under the same id, so it is applied once and nothing is lost.
+A bill saved on a till or phone while offline can be GST or without GST, exactly like a bill made with a connection, and carries that choice to the server together with any rate typed for the bill. The server applies the same rules as always: no GST in an unregistered branch, and a typed rate only from the owner or admin and within 25% of the branch's rate at the time of the sale. A bill that names no tax mode is taxed by the branch's setting. Bills that an older server refused for naming a tax mode are sent again automatically under the same id, so they are applied once.
+
+**A bill the server cannot finish by itself** (its price differs because an item or a rate had changed, the discount is above the staff limit, …) is kept as a draft and shown to the owner under **Sync → Needs your decision**, with the customer, the items, what was paid and the server's price. **Finish at the amount paid** keeps the date and rates of that sale; the difference goes onto the bill as discount (the customer paid less) or as less discount, then a higher making charge (paid more). The bill keeps both amounts and who decided. The device that made the bill gets the official number by itself.
+
+**Dairy instalments** can be collected on the web till without internet, for schemes of the till's own branch. The customer gets a provisional slip; the instalment is recorded once, for the day it was taken, and the official receipt number is given when it is sent.
+
+## Signing in
+
+A device stays signed in for as long as it is used; after 7 days without use it asks for the password again (`REFRESH_TTL_DAYS`). One login can be used on up to ten devices or browsers; an eleventh signs out the one that was not used for the longest time. Weak internet, several tabs of one browser or several devices at once never sign anybody out. If a copied sign-in is noticed, only that one device is signed out. Changing a password or switching a user off signs out all devices of that user.
 
 ## Backups and restore
 
@@ -140,11 +165,11 @@ Metal given to a karigar is held in a separate per-karigar, per-purity register 
 
 ## Metal accounts and raw metal between branches
 
-A customer can deposit fine gold/silver with the shop and later use it on a bill (after tax, like the other adjustments, valued at that day's rate) or withdraw it. The account is an append-only statement with guarded balances; an admin can correct it. Bills that used metal-account gold cannot be credited automatically. Raw metal can be sent from one branch to another and its stock corrected (owner/admin).
+A customer can deposit fine gold/silver with the shop and later use it on a bill (after tax, like the other adjustments, valued at that day's rate) or withdraw it. The account is an append-only statement with guarded balances; an admin can correct it. When such a bill is returned, the value of the metal on that bill is paid back or kept as advance (section 4). Raw metal can be sent from one branch to another and its stock corrected (owner/admin).
 
 ## Accounting books (Reports page)
 
-Working statements for your accountant, built from existing records (nothing stored twice): cash book and UPI/card book (per branch, with opening and running balance), GST summary (collected less paid on purchases, by day/month/year/financial year; bills of supply shown apart; credit notes subtracted), HSN summary, income and spending, and balances today (admin).
+Working statements for your accountant, built from existing records (nothing stored twice): cash book and UPI/card/bank book (per branch, with opening and running balance), GST summary (collected less paid on purchases, by day/month/year/financial year; bills of supply shown apart; credit notes subtracted), HSN summary, income and spending, and balances today (admin).
 - They are **not filed returns** and the income statement is **not a profit-and-loss**: the cost of each piece sold is not tracked, so profit cannot be worked out.
 - **IGST is not handled** (decided: skipped). All sales are treated as within the state.
 - Balances today leave out dairy schemes and loans, and do not value inventory.

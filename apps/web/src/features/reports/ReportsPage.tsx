@@ -27,7 +27,7 @@ const DEFS: Def[] = [
   { key: 'supplier', label: 'Supplier ledger', path: 'supplier-ledger', who: 'ADMIN_OWNER', needs: 'supplier', filters: ['account'] },
   // Accounts / books
   { key: 'cash-book', label: 'Cash book', path: 'cash-book', who: 'ADMIN_OWNER', needs: 'branch', base: 'books' },
-  { key: 'digital-book', label: 'UPI and card book', path: 'digital-book', who: 'ADMIN_OWNER', needs: 'branch', base: 'books' },
+  { key: 'digital-book', label: 'UPI, card and bank book', path: 'digital-book', who: 'ADMIN_OWNER', needs: 'branch', base: 'books' },
   { key: 'gst-summary', label: 'GST summary', path: 'gst-summary', who: 'ADMIN_OWNER', filters: ['granularity'], base: 'books' },
   { key: 'hsn-summary', label: 'HSN summary', path: 'hsn-summary', who: 'ADMIN_OWNER', base: 'books' },
   { key: 'income', label: 'Income and spending', path: 'income-statement', who: 'ADMIN_OWNER', base: 'books' },

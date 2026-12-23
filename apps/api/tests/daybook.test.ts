@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
-import { Fake } from './helpers/fake-collection';
+import { Fake, fakeConn } from './helpers/fake-collection';
 
 let DayBookService: any, dayStart: any, nextDay: any, istDay: any;
 beforeAll(async () => {
@@ -19,7 +19,7 @@ beforeEach(() => {
   const numbering: any = { next: async () => 'RNC1-EX-2627-000001' };
   const branches: any = { findOne: async () => ({ name: 'Main' }), list: async () => [{ _id: new Types.ObjectId(A), name: 'Main' }] };
   const none: any = new Fake();
-  svc = new DayBookService(none, none, none, none, none, none, none, cash as any, openings as any, closes as any, numbering, branches);
+  svc = new DayBookService(none, none, none, none, none, none, none, cash as any, openings as any, closes as any, numbering, branches, fakeConn(cash) as any);
   svc.entries = async (_ids: any, from: Date, to: Date) => all.filter(x => x.at >= from && x.at < to).sort((a, b) => +a.at - +b.at);   // the sources are tested elsewhere: here the book itself
 });
 

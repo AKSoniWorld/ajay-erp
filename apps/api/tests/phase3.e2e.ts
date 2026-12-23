@@ -210,6 +210,7 @@ describe('Phase 3 – credit note', () => {
     expect(await stockQty()).toBe(1);
     await http().post(`/api/v1/pos/invoices/${invC}/credit-note`).set(auth(owner))
       .send({ reason: 'again', refunds: [{ mode: 'CASH', amountPaise: ONE }] }).expect(409);
+    expect((await http().post(`/api/v1/pos/invoices/${invC}/return-quote`).set(auth(owner)).send({}).expect(200)).body).toMatchObject({ quote: null, notes: [{ number: cn.body.number, valuePaise: ONE }] });
   });
 });
 

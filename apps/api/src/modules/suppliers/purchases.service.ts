@@ -3,6 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
 import { InventoryService } from '../inventory/inventory.service';
@@ -68,7 +69,7 @@ export class PurchasesService {
     const fineSilverMg = items.filter(i => i.metal === 'SILVER').reduce((s, i) => s + i.fineMg, 0);
     if (paidPaise > totalPaise) throw new BadRequestException('The first payment cannot exceed the cash part of the purchase');
 
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'purchase', dto, async session => {
       const number = await this.numbering.next(dto.branchId, 'PU', session);
       const pid = new Types.ObjectId();
       for (const i of items)                                          // combined lots are created in this same transaction, linked to this purchase

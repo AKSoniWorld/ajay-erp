@@ -22,6 +22,8 @@ import { TemplatePage } from '@/features/templates/TemplatePage';
 import { ReportsPage } from '@/features/reports/ReportsPage';
 import { AuditPage } from '@/features/audit/AuditPage';
 import { BranchesPage } from '@/features/branches/BranchesPage';
+import { DiscountLimitPage } from '@/features/branches/DiscountLimitPage';
+import { UpiPage } from '@/features/branches/UpiPage';
 import { StaffPage } from '@/features/staff/StaffPage';
 import { StockPage } from '@/features/stock/StockPage';
 import { TransfersPage } from '@/features/transfers/TransfersPage';
@@ -81,6 +83,8 @@ export function App() {
           <Route path="loyalty" element={<LoyaltyPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="branches" element={<BranchesPage />} />
+          <Route path="discount-limit" element={<DiscountLimitPage />} />
+          <Route path="upi" element={<UpiPage />} />
           <Route path="users" element={<StaffPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="inventory" element={<StockPage />} />

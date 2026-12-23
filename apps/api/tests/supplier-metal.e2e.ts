@@ -161,3 +161,18 @@ describe('Integrity', () => {
     expect(await stock(chain)).toBe(3);
   });
 });
+
+describe('An entry sent again after a lost answer', () => {
+  it('a payment, a purchase and a shop expense with a requestId are recorded once, also when both arrive together', async () => {
+    const id = (await http().post('/api/v1/suppliers').set(auth(owner)).send({ name: 'Retry Supplier', mobile: '9111111113' }).expect(201)).body._id;
+    const book = async () => { const b = (await http().get(`/api/v1/suppliers/${id}`).set(auth(owner)).expect(200)).body; return [b.balances.balancePaise, b.purchases.count]; };
+    const buy = () => http().post('/api/v1/purchases').set(auth(owner)).send({ supplierId: id, branchId: branchA, billDate: '2026-12-01T00:00:00+05:30', items: [{ productId: chain, qty: 1, unitCostPaise: 500_000 }], requestId: 'retry-buy-1' });
+    const [a, b] = await Promise.all([buy(), buy()]); expect([a.status, b.status]).toEqual([201, 201]); expect(a.body.number).toBe(b.body.number); expect(await book()).toEqual([500_000, 1]);
+    const settle = (amountPaise: number) => http().post(`/api/v1/suppliers/${id}/payments`).set(auth(owner)).send({ branchId: branchA, mode: 'BANK', amountPaise, requestId: 'retry-pay-1' });
+    const p = (await settle(200_000).expect(201)).body, again = (await settle(200_000).expect(201)).body;
+    expect(again.voucherNo).toBe(p.voucherNo); expect(again.savedEarlierAt).toBeTruthy(); expect(p.savedEarlierAt).toBeUndefined(); expect(await book()).toEqual([300_000, 1]);
+    expect((await settle(100_000).expect(409)).body.code).toBe('ALREADY_SAVED'); expect(await book()).toEqual([300_000, 1]);
+    const spend = () => http().post('/api/v1/daybook/entries').set(auth(owner)).send({ branchId: branchA, kind: 'EXPENSE', mode: 'CASH', amountPaise: 4_000, category: 'Tea', requestId: 'retry-tea-1' });
+    expect((await spend().expect(201)).body.voucherNo).toBe((await spend().expect(201)).body.voucherNo);
+  });
+});

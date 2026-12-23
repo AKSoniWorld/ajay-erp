@@ -11,7 +11,7 @@ export class CashEntry {
   @Prop({ type: Types.ObjectId, required: true, index: true }) branchId: Types.ObjectId;
   @Prop({ required: true, index: true }) day: string;                    // YYYY-MM-DD (IST) the entry belongs to
   @Prop({ required: true, enum: CASH_ENTRY_KINDS }) kind: CashEntryKind;
-  @Prop({ required: true, enum: ['CASH', 'UPI', 'CARD'] }) mode: 'CASH' | 'UPI' | 'CARD';
+  @Prop({ required: true, enum: ['CASH', 'UPI', 'CARD', 'BANK'] }) mode: 'CASH' | 'UPI' | 'CARD' | 'BANK';
   @Prop({ required: true }) amountPaise: number;                          // always positive; kind decides the direction
   @Prop() category?: string;
   @Prop() narration?: string;

@@ -11,8 +11,9 @@ export class User {
   @Prop({ type: [Types.ObjectId], default: [] }) branchIds: Types.ObjectId[];
   @Prop({ default: true }) active: boolean;
   @Prop() lastLoginAt?: Date;
-  @Prop({ type: [{ hash: String, expiresAt: Date, _id: false }], default: [], select: false })
-  refreshTokens: { hash: string; expiresAt: Date }[];
+  /** Signed-in devices, one entry each: the code in use, the one used last, and older ones (to notice a copied session). */
+  @Prop({ type: [{ hash: String, expiresAt: Date, prev: String, old: { type: [{ hash: String, at: Date, _id: false }], default: undefined }, _id: false }], default: [], select: false })
+  refreshTokens: { hash: string; expiresAt: Date; prev?: string; old?: { hash: string; at: Date }[] }[];
   @Prop({ type: Types.ObjectId }) createdBy?: Types.ObjectId;
 }
 export type UserDocument = HydratedDocument<User>;

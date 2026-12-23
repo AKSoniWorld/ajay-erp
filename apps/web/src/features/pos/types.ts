@@ -1,3 +1,5 @@
+import type { PayMode } from '@ajay/shared';
+
 export interface SearchItem {
   _id: string; name: string; sku: string; metal: 'GOLD' | 'SILVER' | 'DIAMOND'; karat?: number; purityPct: number;
   grossMg: number; netMg: number; qty: number;
@@ -15,8 +17,8 @@ export interface CartLine {
   huids?: string[];
 }
 
-export interface CustomerLite { _id: string; name: string; mobile: string; isNew?: boolean }   // isNew = made while offline, created on the server when the bill syncs
-export interface PayRow { mode: 'CASH' | 'UPI' | 'CARD'; text: string }
+export interface CustomerLite { _id: string; name: string; mobile: string; pan?: string; gstin?: string; isNew?: boolean }   // isNew = made while offline, created on the server when the bill syncs
+export interface PayRow { mode: PayMode; text: string; ref?: string }
 export const gradeLabel = (i: { metal: string; karat?: number; purityPct?: number }) =>
   i.metal === 'GOLD' ? `${i.karat}K` : i.metal === 'SILVER' ? `Silver ${i.purityPct}%` : 'Diamond';
 

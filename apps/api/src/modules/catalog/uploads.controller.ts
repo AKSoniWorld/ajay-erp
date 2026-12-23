@@ -1,4 +1,5 @@
 import { BadRequestException, Controller, Get, NotFoundException, Param, StreamableFile } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { createReadStream, existsSync } from 'fs';
 import { join } from 'path';
 import { env } from '../../config';
@@ -8,6 +9,7 @@ const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as con
 
 /** Product images are public (used by the customer catalog). Filename whitelist prevents path traversal. */
 @Controller('uploads')
+@SkipThrottle() // one page of the catalog is dozens of photos
 export class UploadsController {
   @Public() @Get(':file')
   get(@Param('file') file: string) {

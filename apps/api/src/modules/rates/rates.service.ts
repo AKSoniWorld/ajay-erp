@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
+import { indianDay } from '@ajay/shared';
 import { BranchesService } from '../branches/branches.service';
 import { Metal, Rate, RateKind } from './rate.schema';
 import { ClearBranchRateDto, RateHistoryQueryDto, SetBranchRateDto, SetRateDto } from './dto/rate.dto';
@@ -122,6 +123,22 @@ export class RatesService {
     if (!g) throw new BadRequestException('There is no head-office rate to go back to yet');
     return this.model.create({ metal: dto.metal, karat, kind: 'SALE', branchId: new Types.ObjectId(branchId), inherit: true,
       ratePerGramPaise: g.ratePerGramPaise, reason: dto.reason?.trim() || 'Back to head-office rate', setBy: new Types.ObjectId(actorId) });
+  }
+
+  /**
+   * "The rates are the same today": writes every rate that was last set before today once more with today's date, so the reminder goes away
+   * and the history shows that somebody looked. Head office's rates for the admin; with a branch, only that branch's own selling rates.
+   */
+  async sameToday(branchId: string | null, actorId: string, now = new Date()) {
+    if (branchId) await this.branches.assertAllExist([branchId]);
+    const today = indianDay(now), saved: { grade: string; kind: RateKind; ratePerGramPaise: number }[] = [];
+    for (const g of GRADES) for (const kind of (branchId ? ['SALE'] : ['SALE', 'EXCHANGE', 'MARKET']) as RateKind[]) {
+      const r: any = branchId ? await this.latest(g.metal, kind, g.karat, undefined, undefined, branchId) : await this.latestGlobal(g.metal, kind, g.karat);
+      if (!r || (branchId && r.source !== 'BRANCH') || indianDay(r.at) >= today) continue;
+      await this.model.create({ metal: g.metal, karat: g.karat, kind, ratePerGramPaise: r.ratePerGramPaise, reason: 'Unchanged today', setBy: new Types.ObjectId(actorId), ...(branchId && { branchId: new Types.ObjectId(branchId), inherit: false }) } as any);
+      saved.push({ grade: g.key, kind, ratePerGramPaise: r.ratePerGramPaise });
+    }
+    return { saved };
   }
 
   async history(q: RateHistoryQueryDto) {

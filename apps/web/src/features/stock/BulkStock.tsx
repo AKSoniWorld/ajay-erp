@@ -7,11 +7,12 @@ import { dateTimeIST, grams, rupeesToPaise } from '@/lib/format';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { num } from '@/features/pos/types';
 import { ProductPicker } from '@/features/products/ProductPicker';
 import { mgOf } from '@/features/suppliers/bits';
+import { useSaveOnce } from '@/offline/saveOnce';
 
-const newId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const MOVE: Record<string, string> = { OPENING: 'Entered', CONVERT: 'Made into an item', UNDO_CONVERT: 'Item put back', ADJUST: 'Corrected', VARIANCE: 'Leftover written off', VOID: 'Voided' };
 const STATUS: Record<string, string> = { OPEN: 'Open', CONSUMED: 'Fully used', VOID: 'Void' };
 export const lotLabel = (l: any) => `${l.metal === 'GOLD' ? `${l.karat}K gold` : `Silver ${l.purityPct}%`}${l.categoryName ? ` · ${l.categoryName}` : ''}`;
@@ -46,8 +47,9 @@ export function LotFields({ f }: { f: ReturnType<typeof useLotForm> }) {
 
 /** Initial inventory in one go: e.g. 3 chains, 22K, 11 g together. Becomes normal stock as individual items are made from it. */
 export function NewBulkDialog({ branchId, branchName, onClose, onDone }: { branchId: string; branchName: string; onClose: () => void; onDone: (lot: any) => void }) {
-  const f = useLotForm(), [note, setNote] = useState(''), [rid] = useState(newId);
-  const save = useMutation({ mutationFn: () => api<any>('/bulk-stock', { body: { branchId, ...f.body(), requestId: rid, ...(note && { note }) } }), onSuccess: onDone });
+  const f = useLotForm(), [note, setNote] = useState('');
+  const save = useSaveOnce({ path: '/bulk-stock', body: () => ({ branchId, ...f.body(), ...(note && { note }) }), text: () => `Combined stock at ${branchName}: ${f.pieces} pieces, ${grams(mgOf(f.net))} ${f.metal.toLowerCase()}`, onSuccess: onDone });
+  if (save.unsure) return <UnsureWindow title={`Add combined stock at ${branchName}`} u={save.unsure} onClose={onClose} />;
   return (
     <Modal title={`Add combined stock at ${branchName}`} onClose={onClose}>
       <p className="text-sm text-muted">Enter several pieces together by their total weight. Later, as you create or add the individual items, their pieces and weight are taken out of this entry automatically.</p>
@@ -130,7 +132,8 @@ function ReasonDialog({ title, help, action, url, extra, danger, onClose, onDone
 
 function AdjustDialog({ lot, onClose, onDone }: { lot: any; onClose: () => void; onDone: () => void }) {
   const [pieces, setPieces] = useState('0'), [g, setG] = useState('0'), [reason, setReason] = useState('');
-  const m = useMutation({ mutationFn: () => api(`/bulk-stock/${lot._id}/adjust`, { body: { pieces: Math.round(num(pieces)), netMg: mgOf(g), reason } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: `/bulk-stock/${lot._id}/adjust`, body: () => ({ pieces: Math.round(num(pieces)), netMg: mgOf(g), reason }), text: () => `Correction of ${lot.lotNo}: ${pieces} pieces, ${grams(mgOf(g))}: ${reason}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title={`Correct ${lot.lotNo}`} u={m.unsure} onClose={onClose} />;
   return (
     <Modal title={`Correct ${lot.lotNo}`} onClose={onClose}>
       <p className="text-sm text-muted">Left now: {lot.remainingPieces} pieces, {grams(lot.remainingNetMg)}. Enter the change (use − to reduce). It cannot go below zero.</p>
@@ -148,7 +151,7 @@ const blank = (mode: Row['mode']): Row => ({ key: Date.now() + Math.random(), mo
 function ConvertDialog({ lot, onClose, onDone }: { lot: any; onClose: () => void; onDone: () => void }) {
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => api<any[]>('/categories'), staleTime: 5 * 60_000 });
   const subs: any[] = cats.data?.find(c => c._id === lot.categoryId)?.children ?? [];
-  const [rows, setRows] = useState<Row[]>([blank('existing')]), [opId] = useState(newId);
+  const [rows, setRows] = useState<Row[]>([blank('existing')]);
   const upd = (key: number, p: Partial<Row>) => setRows(rs => rs.map(r => (r.key === key ? { ...r, ...p } : r)));
   const unit = (r: Row) => (r.mode === 'existing' ? r.product?.netMg ?? 0 : mgOf(r.net || r.gross));
   const mismatch = (p: any) => p.metal !== lot.metal || (lot.metal === 'GOLD' ? p.karat !== lot.karat : Math.abs(p.purityPct - lot.purityPct) > 0.01) || String(p.categoryId) !== String(lot.categoryId);
@@ -158,7 +161,8 @@ function ConvertDialog({ lot, onClose, onDone }: { lot: any; onClose: () => void
   const items = useMemo(() => rows.map(r => r.mode === 'existing' ? { productId: r.product?._id, pieces: Math.round(num(r.pieces)) }
     : { pieces: Math.round(num(r.pieces)), newProduct: { name: r.name.trim(), categoryId: lot.categoryId, subcategoryId: r.sub, metal: lot.metal, ...(lot.metal === 'GOLD' ? { karat: lot.karat } : { purityPct: lot.purityPct }),
         grossMg: mgOf(r.gross), netMg: mgOf(r.net || r.gross), makingType: r.mType, makingValue: rupeesToPaise(num(r.mValue)) } }), [rows, lot]);
-  const save = useMutation({ mutationFn: () => api<any>(`/bulk-stock/${lot._id}/convert`, { body: { opId, items } }), onSuccess: onDone });
+  const save = useSaveOnce({ path: `/bulk-stock/${lot._id}/convert`, idField: 'opId', body: () => ({ items }), text: () => `Items made from ${lot.lotNo}: ${pcs} pieces, ${grams(wt)}`, onSuccess: onDone });
+  if (save.unsure) return <UnsureWindow title={`Add items from ${lot.lotNo}`} u={save.unsure} onClose={onClose} />;
   return (
     <Modal title={`Add items from ${lot.lotNo}`} onClose={onClose}>
       <p className="text-sm text-muted">Left in this lot: <b>{lot.remainingPieces}</b> pieces, <b>{grams(lot.remainingNetMg)}</b>. Each item you add here is taken out of it and put into stock at this branch.</p>

@@ -1,4 +1,4 @@
-import { DEFAULT_INVOICE_TEMPLATE, TEMPLATE_LIMITS, type InvoiceTemplateConfig } from '@ajay/shared';
+import { DEFAULT_INVOICE_TEMPLATE, TEMPLATE_LIMITS, type InvoiceTemplateConfig, type Paper } from '@ajay/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
@@ -39,7 +39,7 @@ export function TemplatePage() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['tpl-scopes'] }); qc.invalidateQueries({ queryKey: ['tpl', scope] }); };
   const save = useMutation({ mutationFn: () => api(`/invoice-templates/${scope}`, { method: 'PUT', body: { config: t } }), onSuccess: () => { setMsg('Saved. New invoices use it from now on.'); refresh(); } });
   const reset = useMutation({ mutationFn: () => api(`/invoice-templates/${scope}`, { method: 'DELETE' }), onSuccess: () => { setMsg('Back to the standard invoice.'); refresh(); } });
-  const preview = useMutation({ mutationFn: (paper: 'A4' | 'A5') => openPdfFrom('/invoice-templates/preview', { config: t, paper, taxMode, ...(scope !== 'GLOBAL' && { branchId: scope }) }) });
+  const preview = useMutation({ mutationFn: (paper: Paper) => openPdfFrom('/invoice-templates/preview', { config: t, paper, taxMode, ...(scope !== 'GLOBAL' && { branchId: scope }) }) });
   const logo = useMutation({ mutationFn: (f: File) => logoFromFile(f), onSuccess: v => set('logo', v) });
   const name = scopes.data?.find(s => s.scope === scope)?.name;
   const err = (save.error ?? reset.error ?? preview.error ?? logo.error) as Error | null;
@@ -94,7 +94,7 @@ export function TemplatePage() {
       {msg && <p className="text-sm" role="status">{msg}</p>}
       <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-line bg-surface py-3">
         <Button variant="primary" busy={save.isPending} onClick={() => save.mutate()}>Save template</Button>
-        <Button busy={preview.isPending} onClick={() => preview.mutate('A4')}>Preview A4</Button><Button onClick={() => preview.mutate('A5')}>Preview A5</Button>
+        <Button busy={preview.isPending} onClick={() => preview.mutate('A4')}>Preview A4</Button><Button onClick={() => preview.mutate('A5')}>Preview A5</Button><Button onClick={() => preview.mutate('80MM')}>Preview 80 mm</Button>
         <label className="text-sm text-muted">Show as<select className={`${inputCls} ml-2`} value={taxMode} onChange={e => setTaxMode(e.target.value as any)}><option value="GST">Tax invoice</option><option value="NON_GST">Bill of supply</option></select></label>
         {cur.data?.own && <Button variant="ghost" busy={reset.isPending} onClick={() => { if (confirm('Go back to the standard invoice? Your changes will be lost.')) reset.mutate(); }}>Reset to standard</Button>}
       </div>

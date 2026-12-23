@@ -1,3 +1,4 @@
+import { PAPERS, Paper } from '@ajay/shared';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsMongoId, IsOptional, Max, Min, ValidateNested } from 'class-validator';
 
@@ -18,5 +19,5 @@ export class TagTestDto {
 }
 export class PdfQueryDto {
   @IsOptional() @IsIn(['1', 'true']) download?: string;
-  @IsOptional() @IsIn(['A4', 'A5']) size?: 'A4' | 'A5';      // overrides the branch's default paper for this print
+  @IsOptional() @IsIn(PAPERS as unknown as string[]) size?: Paper;      // overrides the branch's default paper for this print
 }

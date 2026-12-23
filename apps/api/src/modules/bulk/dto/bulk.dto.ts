@@ -46,6 +46,7 @@ export class AdjustBulkDto {
   @IsInt() @Min(-100_000) @Max(100_000) pieces: number;
   @IsInt() @Min(-MAX_MG) @Max(MAX_MG) netMg: number;
   @IsString() @MinLength(3) reason: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 
 export class BulkListQueryDto extends PageQueryDto {

@@ -8,7 +8,10 @@ import { useBranches } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { ProductPicker } from '@/features/products/ProductPicker';
+import { huidsAt } from '@/features/huid/Huid';
+import { useSaveOnce } from '@/offline/saveOnce';
 
 const STATUS: Record<string, [string, string]> = {
   PENDING: ['Waiting for approval', 'text-warn'], APPROVED: ['Approved — ready to send', 'text-gold-deep'], IN_TRANSIT: ['On the way', 'text-gold-deep'],
@@ -52,7 +55,8 @@ function NewTransfer({ onClose, onDone }: { onClose: () => void; onDone: (t: any
   const src = from || mine[0]?._id || '';
   const add = (p: any) => setLines(ls => (ls.some(l => l.p._id === p._id) ? ls : [...ls, { p, qty: 1 }]));
   const set = (id: string, qty: number) => setLines(ls => ls.map(l => (l.p._id === id ? { ...l, qty: Math.max(1, Math.min(1000, qty || 1)) } : l)));
-  const m = useMutation({ mutationFn: () => api('/transfers', { body: { fromBranchId: src, toBranchId: to, items: lines.map(l => ({ productId: l.p._id, qty: l.qty })), ...(note && { note }) } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/transfers', body: () => ({ fromBranchId: src, toBranchId: to, items: lines.map(l => ({ productId: l.p._id, qty: l.qty })), ...(note && { note }) }), text: () => `Stock transfer to ${branches?.find(b => b._id === to)?.name}: ${lines.reduce((s, l) => s + l.qty, 0)} pieces`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="New transfer" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="New transfer" onClose={onClose}>
       <div className="grid grid-cols-2 gap-3">
@@ -73,21 +77,38 @@ function NewTransfer({ onClose, onDone }: { onClose: () => void; onDone: (t: any
 function TransferDialog({ id, name, onClose, onChanged }: { id: string; name: (id: string) => string; onClose: () => void; onChanged: () => void }) {
   const user = useAuth(s => s.user!), qc = useQueryClient();
   const q = useQuery({ queryKey: ['transfer', id], queryFn: () => api<any>(`/transfers/${id}`) });
+  const [picked, setPicked] = useState<Record<string, string[]>>({}), [plain, setPlain] = useState<Record<string, boolean>>({});      // plain: the pieces without a chosen HUID really have none
   const [reason, setReason] = useState(''), [asking, setAsking] = useState<'reject' | 'cancel' | null>(null);
   const act = useMutation({
     mutationFn: ({ verb, body }: { verb: string; body?: object }) => api(`/transfers/${id}/${verb}`, { method: 'POST', body: body ?? {} }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transfer', id] }); onChanged(); setAsking(null); setReason(''); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transfer', id] }); qc.invalidateQueries({ queryKey: ['huid'] }); onChanged(); setAsking(null); setReason(''); },
   });
   const t = q.data;
+  const sending = t?.status === 'APPROVED' && (user.role === 'ADMIN' || user.branchIds.includes(t.fromBranchId));
+  // the HUIDs that this branch has for the items: they travel with the pieces
+  const huids = useQuery({ queryKey: ['huid', 'transfer', id], enabled: !!sending, staleTime: 0,
+    queryFn: async () => Object.fromEntries(await Promise.all(t.items.map(async (i: any) => [String(i.productId), await huidsAt(String(i.productId), t.fromBranchId)] as const))) as Record<string, string[]> });
+  const chosen = (i: any): string[] => { const pid = String(i.productId), here = huids.data?.[pid] ?? []; return picked[pid] ?? (here.length <= i.qty ? here : []); };
+  const toggle = (i: any, h: string) => { const now = chosen(i); setPicked(p => ({ ...p, [String(i.productId)]: now.includes(h) ? now.filter(x => x !== h) : now.length < i.qty ? [...now, h] : now })); };
+  /** Some HUIDs would stay behind although more pieces go: that is right only when those pieces carry no HUID. */
+  const missing = (i: any) => (huids.data?.[String(i.productId)] ?? []).length > chosen(i).length && chosen(i).length < i.qty ? i.qty - chosen(i).length : 0;
+  const withHuid = sending ? t.items.filter((i: any) => (huids.data?.[String(i.productId)] ?? []).length > 0) : [];
   if (!t) return <Modal title="Transfer" onClose={onClose}><p className="text-sm text-muted">{q.isError ? (q.error as Error).message : 'Opening…'}</p></Modal>;
   const at = (b: string) => user.role === 'ADMIN' || user.branchIds.includes(b);
   const canApprove = hasPermission(user.role, 'transfer.approve'), [label, color] = STATUS[t.status];
   return (
     <Modal title={t.number} onClose={onClose}>
       <p className="text-sm">{name(t.fromBranchId)} → {name(t.toBranchId)} · <span className={color}>{label}</span></p>
-      <table className="w-full text-sm"><tbody>{t.items.map((i: any) => <tr key={String(i.productId)} className="border-b border-line"><td className="py-1.5"><div className="font-medium">{i.name}</div><div className="text-xs text-muted">{i.sku}</div></td><td className="py-1.5 text-right num">{i.qty}</td></tr>)}</tbody></table>
+      <table className="w-full text-sm"><tbody>{t.items.map((i: any) => <tr key={String(i.productId)} className="border-b border-line"><td className="py-1.5"><div className="font-medium">{i.name}</div><div className="text-xs text-muted">{i.sku}</div>{i.huids?.length > 0 && <div className="text-xs">HUID: {i.huids.join(', ')}</div>}</td><td className="py-1.5 text-right num">{i.qty}</td></tr>)}</tbody></table>
       {t.note && <p className="text-sm text-muted">{t.note}</p>}
       <ol className="space-y-1 text-xs text-muted">{t.history.map((h: any, n: number) => <li key={n}>{dateTimeIST(h.at)} — {STATUS[h.status][0]}{h.note ? ` (${h.note})` : ''}</li>)}</ol>
+      {withHuid.map((i: any) => (
+        <div key={String(i.productId)} className="rounded border border-line p-2 text-xs">
+          <div className="font-medium">{i.name}: which HUIDs go? ({chosen(i).length} of {i.qty} chosen)</div>
+          <div className="mt-1 flex flex-wrap gap-1">{huids.data![String(i.productId)].map(h => <button key={h} type="button" aria-pressed={chosen(i).includes(h)} onClick={() => toggle(i, h)} className={`num rounded border px-1.5 py-0.5 ${chosen(i).includes(h) ? 'border-gold bg-gold-wash text-gold-deep' : 'border-line'}`}>{h}</button>)}</div>
+          {missing(i) > 0 && <label className="mt-2 flex items-center gap-2"><input type="checkbox" checked={!!plain[String(i.productId)]} onChange={e => setPlain(p => ({ ...p, [String(i.productId)]: e.target.checked }))} />The other {missing(i)} piece{missing(i) > 1 ? 's have' : ' has'} no HUID</label>}
+        </div>))}
+      {huids.isError && <p className="text-sm text-danger" role="alert">Could not load the HUIDs: {(huids.error as Error).message}</p>}
       {act.error && <p className="text-sm text-danger" role="alert">{(act.error as Error).message}</p>}
 
       {asking ? (
@@ -96,7 +117,7 @@ function TransferDialog({ id, name, onClose, onChanged }: { id: string; name: (i
       ) : (
         <div className="flex flex-wrap gap-2">
           {t.status === 'PENDING' && canApprove && <Button variant="primary" busy={act.isPending} onClick={() => act.mutate({ verb: 'approve' })}>Approve</Button>}
-          {t.status === 'APPROVED' && at(t.fromBranchId) && <Button variant="primary" busy={act.isPending} onClick={() => act.mutate({ verb: 'dispatch' })}>Handed over — send</Button>}
+          {t.status === 'APPROVED' && at(t.fromBranchId) && <Button variant="primary" busy={act.isPending} disabled={!huids.data || withHuid.some((i: any) => missing(i) > 0 && !plain[String(i.productId)])} onClick={() => act.mutate({ verb: 'dispatch', body: { huids: withHuid.map((i: any) => ({ productId: String(i.productId), huids: chosen(i) })) } })}>Handed over — send</Button>}
           {t.status === 'IN_TRANSIT' && at(t.toBranchId) && <Button variant="primary" busy={act.isPending} onClick={() => act.mutate({ verb: 'receive' })}>Goods received</Button>}
           {['PENDING', 'APPROVED'].includes(t.status) && canApprove && <Button onClick={() => setAsking('reject')}>Reject</Button>}
           {['PENDING', 'APPROVED'].includes(t.status) && <Button variant="ghost" onClick={() => setAsking('cancel')}>Cancel</Button>}

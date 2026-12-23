@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { AuthUser } from '@ajay/shared';
+import { AuthUser, payModeLabel } from '@ajay/shared';
 import { PageQueryDto } from '../../common/dto/page-query.dto';
 import { CurrentUser, RequirePermission } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
@@ -42,7 +42,7 @@ export class GoldController {
     const dairy = r.type === 'DAIRY_CONVERSION';
     const rows: [string, string][] = [
       ['Gold purity', `${r.karat} Karat`], ['Locked rate', `${inr(r.ratePerGramPaise, sym)} per gram`], ['Gold credited', `${(r.goldMg / 1000).toFixed(3)} g`],
-      ...(dairy ? [['Dairy scheme', r.source.schemeNo ?? ''] as [string, string]] : r.mode ? [['Payment mode', r.mode] as [string, string]] : []),
+      ...(dairy ? [['Dairy scheme', r.source.schemeNo ?? ''] as [string, string]] : r.mode ? [['Payment mode', payModeLabel(r.mode)] as [string, string]] : []),
       ...(r.residuePaise ? [['Kept as advance (too small to buy gold)', inr(r.residuePaise, sym)] as [string, string]] : []),
     ];
     const buffer = await this.pdf.render(this.pdf.receiptDoc({ title: dairy ? 'DAIRY GOLD CONVERSION' : 'GOLD RATE-LOCKED ADVANCE', receiptNo: r.receiptNo, date: r.date,

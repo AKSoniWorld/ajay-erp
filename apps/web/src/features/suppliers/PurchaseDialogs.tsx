@@ -7,10 +7,13 @@ import { useBranches } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { Money } from '@/components/ui/Money';
 import { num } from '@/features/pos/types';
 import { LotFields } from '@/features/stock/BulkStock';
 import { ProductPicker } from '@/features/products/ProductPicker';
+import { useSaveOnce } from '@/offline/saveOnce';
+import { PayModeOptions } from '@/components/ui/PayMode';
 import { mgOf } from './bits';
 
 /** A combined lot bought together by total weight (becomes combined stock, not products). */
@@ -20,7 +23,6 @@ const bulkPurity = (b: BulkLine) => (b.metal === 'GOLD' ? (b.karat === 22 ? 91.6
 const bulkFine = (b: BulkLine) => Math.round((mgOf(b.net) * bulkPurity(b)) / 100);
 const bulkValid = (b: BulkLine) => !!b.categoryId && Math.round(num(b.pieces)) >= 1 && mgOf(b.net) >= 1 && (b.metal === 'GOLD' || num(b.purity) > 0) && (!b.gross.trim() || mgOf(b.gross) >= mgOf(b.net));
 const fineOf = (p: any, qty: number) => Math.round((p.netMg * p.purityPct) / 100) * qty;
-const MODES = [['CASH', 'Cash'], ['UPI', 'UPI'], ['CARD', 'Card'], ['BANK', 'Bank']];
 
 /** Record goods bought from a supplier: adds to stock, and puts the cash part — and any gold/silver settled in fine weight — on the supplier's account. */
 export function NewPurchase({ defaultBranch, supplier, onClose, onDone }: { defaultBranch?: string; supplier?: { _id: string; name: string }; onClose: () => void; onDone: (p: any) => void }) {
@@ -42,18 +44,20 @@ export function NewPurchase({ defaultBranch, supplier, onClose, onDone }: { defa
   const fineSilver = lines.filter(l => l.fine && (l.bulk ? l.bulk.metal : l.p?.metal) === 'SILVER').reduce((s, l) => s + fineMgOfLine(l), 0);
   const valid = !!supplierId && !!bid && lines.length > 0 && paid <= total && lines.every(l => l.cost !== '' && (l.bulk ? bulkValid(l.bulk) : Math.round(num(l.qty)) >= 1 && (l.p || l.description.trim().length > 0)));
 
-  const save = useMutation({
-    mutationFn: () => api('/purchases', { body: {
+  const save = useSaveOnce({
+    path: '/purchases', body: () => ({
       supplierId, branchId: bid, ...(billNo && { billNo }), billDate: `${billDate}T00:00:00+05:30`,
       items: lines.map(l => l.bulk
         ? { qty: 1, unitCostPaise: rupeesToPaise(num(l.cost)), ...(l.fine && { settleInFine: true }),
             bulk: { metal: l.bulk.metal, ...(l.bulk.metal === 'GOLD' ? { karat: l.bulk.karat } : { purityPct: num(l.bulk.purity) }), categoryId: l.bulk.categoryId, pieces: Math.round(num(l.bulk.pieces)), netMg: mgOf(l.bulk.net),
               ...(l.bulk.gross.trim() && { grossMg: mgOf(l.bulk.gross) }), ...(l.bulk.description.trim() && { description: l.bulk.description.trim() }) } }
         : { ...(l.p ? { productId: l.p._id } : { description: l.description.trim() }), qty: Math.round(num(l.qty)), unitCostPaise: rupeesToPaise(num(l.cost)), ...(l.fine && { settleInFine: true }) }),
-      ...(gstP > 0 && { gstPaise: gstP }), ...(paid > 0 && { payment: { amountPaise: paid, mode: payMode, ...(payRef && { ref: payRef }) } }), ...(remarks && { remarks }) } }),
+      ...(gstP > 0 && { gstPaise: gstP }), ...(paid > 0 && { payment: { amountPaise: paid, mode: payMode, ...(payRef && { ref: payRef }) } }), ...(remarks && { remarks }) }),
+    text: () => `Purchase from ${supplier?.name ?? suppliers.data?.items.find(s => s._id === supplierId)?.name ?? 'a supplier'}${billNo ? `, bill ${billNo}` : ''}: ${formatINR(total)}`,
     onSuccess: onDone,
   });
 
+  if (save.unsure) return <UnsureWindow title="New purchase" u={save.unsure} onClose={onClose} />;
   return (
     <Modal title="New purchase" onClose={onClose}>
       {supplier ? <Field label="Supplier"><div className="rounded border border-line bg-canvas px-3 py-2 text-sm font-medium">{supplier.name}</div></Field> : <Field label="Supplier"><select className={inputCls} value={supplierId} onChange={e => setSupplier(e.target.value)}><option value="">Choose…</option>{suppliers.data?.items.filter(s => s.active !== false).map(s => <option key={s._id} value={s._id}>{s.name}</option>)}</select></Field>}
@@ -107,7 +111,7 @@ export function NewPurchase({ defaultBranch, supplier, onClose, onDone }: { defa
       <fieldset className="space-y-2 rounded border border-line p-3 text-sm"><legend className="px-1 font-medium">Paid now (optional)</legend>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Amount (₹)" error={paid > total ? 'More than the cash part' : undefined}><Input inputMode="decimal" value={payAmt} onChange={e => setPayAmt(e.target.value)} /></Field>
-          <Field label="Paid by"><select className={inputCls} value={payMode} onChange={e => setPayMode(e.target.value)}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field></div>
+          <Field label="Paid by"><select className={inputCls} value={payMode} onChange={e => setPayMode(e.target.value)}><PayModeOptions /></select></Field></div>
         {paid > 0 && <Field label="Reference"><Input value={payRef} onChange={e => setPayRef(e.target.value)} /></Field>}
       </fieldset>
       <Field label="Remarks"><Input value={remarks} onChange={e => setRemarks(e.target.value)} /></Field>

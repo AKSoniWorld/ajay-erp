@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -6,8 +6,10 @@ import { dateTimeIST, formatINR } from '@/lib/format';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
+import { useSaveOnce } from '@/offline/saveOnce';
 
-const KIND: Record<string, string> = { EARN: 'Earned on a bill', REDEEM: 'Used on a bill', REVERSE_EARN: 'Taken back (credit note)', ADJUST: 'Correction' };
+const KIND: Record<string, string> = { EARN: 'Earned on a bill', REDEEM: 'Used on a bill', REVERSE_EARN: 'Taken back (credit note)', REVERSE_REDEEM: 'Given back (credit note)', ADJUST: 'Correction' };
 
 /** A customer's loyalty points: balance and history. */
 export function LoyaltyTab({ customerId, isAdmin }: { customerId: string; isAdmin: boolean }) {
@@ -35,7 +37,8 @@ export function LoyaltyTab({ customerId, isAdmin }: { customerId: string; isAdmi
 
 function Adjust({ customerId, onClose, onDone }: { customerId: string; onClose: () => void; onDone: () => void }) {
   const [pts, setPts] = useState(''), [reason, setReason] = useState('');
-  const m = useMutation({ mutationFn: () => api('/loyalty/adjust', { body: { customerId, points: Number(pts), reason } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/loyalty/adjust', key: `/loyalty/adjust:${customerId}`, body: () => ({ customerId, points: Number(pts), reason }), text: () => `Loyalty points ${Number(pts) > 0 ? '+' : ''}${Number(pts)}: ${reason}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Adjust loyalty points" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Adjust loyalty points" onClose={onClose}>
       <Field label="Points (use − to take away)"><Input autoFocus inputMode="numeric" value={pts} onChange={e => setPts(e.target.value.replace(/[^\d-]/g, ''))} /></Field><Field label="Reason"><Input value={reason} onChange={e => setReason(e.target.value)} /></Field>

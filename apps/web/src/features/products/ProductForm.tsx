@@ -10,9 +10,10 @@ import { useActiveBranch, useBranches } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { num } from '@/features/pos/types';
+import { newId } from '@/offline/db';
 import { TagDialog } from './TagDialog';
 
-const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false };
+const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false, description: '' };
 type F = typeof blank;
 const mg = (s: string) => Math.round(num(s) * 1000);
 
@@ -74,7 +75,7 @@ const addSubcategory = useMutation({
     if (!p) return;
     setF({ name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId, metal: p.metal, karat: String(p.karat ?? 22),
       purity: String(p.purityPct ?? 92.5), gross: String(p.grossMg / 1000), net: String(p.netMg / 1000), makingType: p.makingType,
-      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired });
+      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired, description: p.description ?? '' });
     QRCode.toDataURL(p.qrPayload, { margin: 1, width: 180, errorCorrectionLevel: 'M' }).then(setQr);
   }, [p]);
 
@@ -87,15 +88,16 @@ const addSubcategory = useMutation({
       makingType: f.makingType,
       makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),
     } : {}),
-    stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn && { hsn: f.hsn }),
+    stoneValuePaise: rupeesToPaise(num(f.stone)), huidRequired: f.huidRequired, ...(f.hsn && { hsn: f.hsn }), description: f.description.trim(),
   });
   const valid = f.name.trim().length >= 2 && f.categoryId && f.subcategoryId && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
+  const [ids] = useState(() => [newId(), newId()]);
   const save = useMutation({
     mutationFn: async () => {
       setErr('');
       if (id) return api(`/products/${id}`, { method: 'PATCH', body: body() });
-      const created = await api('/products', { body: body() });
-      if (canStock && branch && Number(f.openingQty) > 0) await api('/inventory/adjust', { body: { productId: created._id, branchId: branch._id, qty: Number(f.openingQty), type: 'OPENING' } });
+      const created = await api('/products', { body: { ...body(), requestId: ids[0] } });           // pressed again after a lost connection: the same product, stocked once
+      if (canStock && branch && Number(f.openingQty) > 0) await api('/inventory/adjust', { body: { productId: created._id, branchId: branch._id, qty: Number(f.openingQty), type: 'OPENING', requestId: ids[1] } });
       return created;
     },
     onSuccess: r => { qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['product', id] }); if (!id) nav(`/products/${r._id}?new=1`); },
@@ -109,6 +111,7 @@ const addSubcategory = useMutation({
     onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }), onError: e => setErr((e as Error).message),
   });
   const removeImg = useMutation({ mutationFn: (url: string) => api(`/products/${id}/images/${url.split('/').pop()}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }) });
+  const orderImg = useMutation({ mutationFn: (images: string[]) => api(`/products/${id}/images`, { method: 'PUT', body: { images } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }), onError: e => setErr((e as Error).message) });
   const setActive = useMutation({ mutationFn: (active: boolean) => api(`/products/${id}`, { method: 'PATCH', body: { active } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }) });
 
   const dis = !canWrite;
@@ -235,6 +238,7 @@ const addSubcategory = useMutation({
         <Field label={f.makingType === 'PERCENT' ? 'Making (%)' : f.makingType === 'PER_GRAM' ? 'Making (₹ per gram)' : 'Making (₹)'}><Input disabled={dis} inputMode="decimal" value={f.making} onChange={e => set('making', e.target.value)} /></Field>
         <Field label="Stone / diamond value (₹)" hint="Added to the bill as it is"><Input disabled={dis} inputMode="decimal" value={f.stone} onChange={e => set('stone', e.target.value)} placeholder="0" /></Field>
         <Field label="HSN code" hint="Leave empty for 7113 (jewellery)"><Input disabled={dis} value={f.hsn} onChange={e => set('hsn', e.target.value)} maxLength={8} /></Field>
+        <Field label="Description" hint="Shown in the phone app"><Input disabled={dis} value={f.description} onChange={e => set('description', e.target.value)} maxLength={1000} /></Field>
         {!id && canStock && <Field label={`Opening stock at ${branch?.name ?? 'this branch'}`} hint="How many pieces are in the shop now"><Input inputMode="numeric" value={f.openingQty} onChange={e => set('openingQty', e.target.value.replace(/\D/g, ''))} placeholder="0" /></Field>}
 
         <div className="sm:col-span-2">
@@ -254,9 +258,11 @@ const addSubcategory = useMutation({
           <section>
             <h2 className="font-medium">Photos</h2>
             <div className="mt-2 flex flex-wrap gap-3">
-              {p.images?.map((u: string) => (
+              {p.images?.map((u: string, at: number) => (
                 <div key={u} className="relative"><img src={u} alt="" className="h-24 w-24 rounded object-cover" />
-                  {canWrite && <button onClick={() => removeImg.mutate(u)} aria-label="Remove photo" className="absolute right-1 top-1 rounded bg-black/70 px-1.5 text-xs text-white">✕</button>}</div>))}
+                  {canWrite && <button onClick={() => removeImg.mutate(u)} aria-label="Remove photo" className="absolute right-1 top-1 rounded bg-black/70 px-1.5 text-xs text-white">✕</button>}
+                  {canWrite && at > 0 ? <button onClick={() => orderImg.mutate([u])} disabled={orderImg.isPending} className="absolute inset-x-0 bottom-0 rounded-b bg-black/70 py-0.5 text-xs text-white">Make main photo</button>
+                    : at === 0 && p.images.length > 1 && <span className="absolute inset-x-0 bottom-0 rounded-b bg-black/70 py-0.5 text-center text-xs text-white">Main photo</span>}</div>))}
               {canWrite && (p.images?.length ?? 0) < 8 && (
                 <label className="flex h-24 w-24 cursor-pointer items-center justify-center rounded border border-dashed border-line text-center text-xs text-muted hover:border-gold">
                   {upload.isPending ? 'Uploading…' : 'Add photo'}

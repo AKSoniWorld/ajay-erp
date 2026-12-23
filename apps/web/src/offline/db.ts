@@ -1,10 +1,10 @@
 import { IDBPDatabase, openDB } from 'idb';
 
 /** Everything the till needs to keep selling without internet lives here (IndexedDB), plus the queue of bills waiting to be sent. */
-export type OpStatus = 'PENDING' | 'SENDING' | 'APPLIED' | 'NEEDS_REVIEW' | 'FAILED';
+export type OpStatus = 'PENDING' | 'SENDING' | 'APPLIED' | 'NEEDS_REVIEW' | 'FAILED' | 'RESOLVED';      // RESOLVED = the owner handled it by hand
 export interface OutboxOp {
   clientUuid: string; type: 'SALE' | 'DAIRY_PAYMENT'; payload: Record<string, unknown>;
-  createdAt: number; status: OpStatus; label: string; amountPaise?: number; provisionalNo?: string;
+  createdAt: number; status: OpStatus; sendingSince?: number; label: string; amountPaise?: number; provisionalNo?: string;
   result?: Record<string, any>; error?: string;
 }
 export const DATA_STORES = ['products', 'categories', 'customers', 'stock', 'dairy'] as const;
@@ -20,6 +20,8 @@ export const db = () => (handle ??= openDB('ajay-pos', 1, {
 
 export const kvGet = async <T = any>(k: string) => (await db()).get('kv', k) as Promise<T | undefined>;
 export const kvSet = async (k: string, v: unknown) => { await (await db()).put('kv', v, k); };
+export const kvDel = async (k: string) => { await (await db()).delete('kv', k); };
+export const kvKeys = async (prefix: string) => ((await (await db()).getAllKeys('kv')) as string[]).filter(k => String(k).startsWith(prefix));
 export const getAll = async <T = any>(store: string) => (await db()).getAll(store) as Promise<T[]>;
 export async function putMany(store: string, items: any[]) {
   if (!items.length) return;
@@ -29,6 +31,10 @@ export async function putMany(store: string, items: any[]) {
 export const outbox = async () => (await (await db()).getAllFromIndex('outbox', 'createdAt')) as OutboxOp[];
 export const putOp = async (o: OutboxOp) => { await (await db()).put('outbox', o); };
 export const deleteOp = async (id: string) => { await (await db()).delete('outbox', id); };
+
+/** Works on http too, where randomUUID is missing (a till on the shop's own network). */
+export const newId = (): string => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))]
+  .map((b, i) => (i === 6 ? (b & 15) | 64 : i === 8 ? (b & 63) | 128 : b).toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 
 /** Device id + running number make the provisional receipt number printed while offline: OFF-D7K2-0012. */
 export async function nextProvisionalNo() {

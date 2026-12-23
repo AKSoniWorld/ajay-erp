@@ -1,5 +1,6 @@
 import { IsBoolean, IsIn, IsInt, IsMongoId, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 /** What the owner saw on screen; the server refuses if the rate moved in the meantime. */
 class RateLockBase {
@@ -23,7 +24,7 @@ export class LockedAdvanceDto extends RateLockBase {
   @IsInt() @Min(100) amountPaise: number;
   /** PAYMENT = new money received now. ADVANCE_BALANCE = convert part of the customer's ordinary advance. */
   @IsIn(['PAYMENT', 'ADVANCE_BALANCE']) from: 'PAYMENT' | 'ADVANCE_BALANCE';
-  @IsOptional() @IsIn(['CASH', 'UPI', 'CARD']) mode?: 'CASH' | 'UPI' | 'CARD';
+  @IsOptional() @IsIn(PAY_MODES as unknown as string[]) mode?: PayMode;
   @IsOptional() @IsString() @MaxLength(60) ref?: string;
 }
 
@@ -43,13 +44,14 @@ export class GoldUseDto {
 export class ReverseGoldDto {
   @IsString() @MinLength(3) reason: string;
   /** Money was received for a locked advance: say how it was handed back. */
-  @IsOptional() @IsIn(['CASH', 'UPI', 'CARD']) refundMode?: 'CASH' | 'UPI' | 'CARD';
+  @IsOptional() @IsIn(PAY_MODES as unknown as string[]) refundMode?: PayMode;
 }
 
 export class AdjustGoldDto {
   @IsIn(['CREDIT', 'DEBIT']) type: 'CREDIT' | 'DEBIT';
   @IsInt() @Min(1) goldMg: number;
   @IsString() @MinLength(3) reason: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 
 export class GoldListQueryDto extends PageQueryDto {

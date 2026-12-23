@@ -1,5 +1,5 @@
 import { hasPermission } from '@ajay/shared';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
@@ -9,10 +9,12 @@ import { useActiveBranch, useBranches, useDebounced } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { ProductPicker } from '@/features/products/ProductPicker';
 import { gradeOf } from '@/features/products/ProductsPage';
 import { TagDialog, TagItem } from '@/features/products/TagDialog';
 import { HuidDialog, HuidLookup } from '@/features/huid/Huid';
+import { useSaveOnce } from '@/offline/saveOnce';
 import { BulkLots, NewBulkDialog } from './BulkStock';
 import { StockDashboard } from './StockDashboard';
 
@@ -93,7 +95,8 @@ export function StockPage() {
 function AdjustDialog({ row, branchId, onClose, onDone }: { row: any; branchId: string; onClose: () => void; onDone: () => void }) {
   const [counted, setCounted] = useState(String(row.qty)), [note, setNote] = useState('');
   const delta = Number(counted) - row.qty;
-  const m = useMutation({ mutationFn: () => api('/inventory/adjust', { body: { productId: row.productId, branchId, qty: delta, type: 'ADJUST', note } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/inventory/adjust', key: `/inventory/adjust:${branchId}:${row.productId}`, body: () => ({ productId: row.productId, branchId, qty: delta, type: 'ADJUST', note }), text: () => `Stock of ${row.product.name} ${delta > 0 ? '+' : ''}${delta}: ${note}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Correct the count" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Correct the count" onClose={onClose}>
       <div><div className="font-medium">{row.product.name}</div><div className="text-xs text-muted">{row.product.sku} · system says {row.qty}</div></div>
@@ -107,14 +110,14 @@ function AdjustDialog({ row, branchId, onClose, onDone }: { row: any; branchId: 
 
 /** First stock of a product at a branch. */
 function OpeningDialog({ branchId, branchName, onClose, onDone }: { branchId: string; branchName: string; onClose: () => void; onDone: () => void }) {
-  const [product, setProduct] = useState<any | null>(null), [qty, setQty] = useState(''), [lotId, setLotId] = useState(''), [opId] = useState(() => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const [product, setProduct] = useState<any | null>(null), [qty, setQty] = useState(''), [lotId, setLotId] = useState('');
   // open combined lots of the same kind (metal, purity, category): the pieces can be taken from one of them instead of being added from nothing
   const lots = useQuery({ queryKey: ['bulk-stock', 'match', branchId, product?._id], enabled: !!product && product.metal !== 'DIAMOND',
     queryFn: () => api<any>('/bulk-stock', { query: { branchId, status: 'OPEN', metal: product.metal, karat: product.metal === 'GOLD' ? String(product.karat) : undefined, categoryId: product.categoryId, limit: 20 } }) });
   const matching: any[] = (lots.data?.items ?? []).filter((l: any) => product?.metal === 'GOLD' || Math.abs(l.purityPct - product?.purityPct) < 0.01);
-  const m = useMutation({ mutationFn: () => lotId
-    ? api(`/bulk-stock/${lotId}/convert`, { body: { opId, items: [{ productId: product._id, pieces: Number(qty) }] } })
-    : api('/inventory/adjust', { body: { productId: product._id, branchId, qty: Number(qty), type: 'OPENING' } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: lotId ? `/bulk-stock/${lotId}/convert` : '/inventory/adjust', key: `/stock-opening:${branchId}`, idField: lotId ? 'opId' : undefined,
+    body: () => (lotId ? { items: [{ productId: product._id, pieces: Number(qty) }] } : { productId: product._id, branchId, qty: Number(qty), type: 'OPENING' }), text: () => `Stock added: ${qty} × ${product.name}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title={`Add stock at ${branchName}`} u={m.unsure} onClose={onClose} />;
   return (
     <Modal title={`Add stock at ${branchName}`} onClose={onClose}>
       {product ? <div className="flex items-center justify-between rounded border border-line p-2 text-sm"><span><b>{product.name}</b><span className="block text-xs text-muted">{product.sku}</span></span><button className="text-muted underline" onClick={() => setProduct(null)}>change</button></div>

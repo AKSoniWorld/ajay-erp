@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export class PledgedItemDto {
@@ -19,18 +20,20 @@ export class CreateLoanDto {
   @IsNumber() @Min(0) @Max(10) ratePctPerMonth: number;
   @IsOptional() @IsInt() @Min(1) @Max(60) tenureMonths?: number;
   @IsOptional() @Matches(DAY) startDate?: string;
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(PAY_MODES as unknown as string[]) mode: PayMode;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => PledgedItemDto) items: PledgedItemDto[];
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   /** Needed when a cash loan is at or above the cash limit. */
   @IsOptional() @IsBoolean() acknowledgeCashLimit?: boolean;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class PayLoanDto {
   @IsInt() @Min(0) interestPaise: number;
   @IsInt() @Min(0) principalPaise: number;
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(PAY_MODES as unknown as string[]) mode: PayMode;
   @IsOptional() @Matches(DAY) asOf?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class DefaultLoanDto { @IsString() @MinLength(3) reason: string }
 export class LoanQuoteQueryDto { @IsOptional() @Matches(DAY) asOf?: string }

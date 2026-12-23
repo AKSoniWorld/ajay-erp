@@ -146,8 +146,17 @@ describe('Push – offline sales', () => {
     expect((await one(staffA, [sale({ offlineAt: new Date(Date.now() - 40 * 86_400_000).toISOString() })])).error).toMatch(/older than 30 days/);
     expect((await one(staffA, [sale({}, uuid)])).status).toBe('APPLIED');                // retry of a FAILED operation
   });
+  it('keeps the tax mode and the typed rate the customer was billed with', async () => {
+    const paid = (paise: number) => ({ clientTotals: { finalPayable: paise }, payments: [{ mode: 'UPI', amountPaise: paise }] });
+    const noGst = await one(staffA, [sale({ taxMode: 'NON_GST', ...paid(7_500_000) })]);
+    expect(noGst.status).toBe('APPLIED'); expect((await invoice(noGst.invoiceId)).taxMode).toBe('NON_GST');
+    const typed = { rateOverrides: { GOLD_22K: 690_000 }, ...paid(7_622_000) };          // ₹6,900/g: ₹69,000 + ₹5,000 making + 3% GST
+    const r = await one(ownerA, [sale(typed)]);
+    expect(r.status).toBe('APPLIED'); expect((await invoice(r.invoiceId)).rates.GOLD_22K).toMatchObject({ ratePerGramPaise: 690_000, source: 'MANUAL' });
+    expect((await one(staffA, [sale(typed)])).error).toMatch(/not allowed to change the metal rate/);
+  });
   it('validates the payload strictly and respects branches', async () => {
-    expect((await one(staffA, [sale({ taxMode: 'NON_GST' })])).error).toMatch(/taxMode should not exist/);   // the client cannot choose GST mode
+    expect((await one(staffA, [sale({ taxMode: 'HALF' })])).status).toBe('FAILED');
     expect((await one(staffA, [sale({ lines: undefined })])).status).toBe('FAILED');
     expect((await one(staffB, [sale()])).error).toMatch(/Branch access denied/);
     await http().post('/api/v1/sync/push').send({ deviceId: 'd', ops: [] }).expect(401);

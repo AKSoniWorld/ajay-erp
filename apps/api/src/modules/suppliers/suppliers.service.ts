@@ -3,6 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { RawInventoryService } from '../exchange/raw-inventory.service';
 import { NumberingService } from '../numbering/numbering.service';
@@ -126,7 +127,7 @@ export class SuppliersService {
     await this.findActive(id);
     await this.branches.assertAllExist([dto.branchId]);
     const settles = dto.settles ?? 'CASH';
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `supplier-payment:${id}`, dto, async session => {
       const voucherNo = await this.numbering.next(dto.branchId, 'SP', session);
       const base = { kind: 'PAYMENT' as const, voucherNo, mode: dto.mode, ref: dto.ref, branchId: oid(dto.branchId), note: dto.note, createdBy: oid(user.id) };
       if (settles === 'CASH') return { voucherNo, ...balances(await this.moveAccounts(id, { cash: -dto.amountPaise }, base, session)) };
@@ -149,7 +150,7 @@ export class SuppliersService {
     }
     if (!fineMg || fineMg < 1) throw new BadRequestException('Give the fine weight, or the net weight and purity');
     if (dto.fromRawInventory && dto.netMg === undefined) throw new BadRequestException('Giving metal from raw inventory needs net weight and purity');
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `supplier-metal:${id}`, dto, async session => {
       const voucherNo = await this.numbering.next(dto.branchId, 'SP', session);
       if (dto.fromRawInventory)
         await this.raw.move({ branchId: dto.branchId, metal: dto.metal, type: 'MELT_OUT', netMg: -dto.netMg!, fineMg: -fineMg!,
@@ -162,7 +163,7 @@ export class SuppliersService {
 
   /** "Rate cut": convert what we owe between cash and fine weight at the current market rate. Needs enough balance in the source account. */
   convert(id: string, dto: ConvertDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `supplier-convert:${id}`, dto, async session => {
       await this.findActive(id);
       const rate = await this.marketRate(dto.metal, session), m = metalKey(dto.metal);
       let ch: Changes, min: Changes, out: Record<string, number>;
@@ -192,7 +193,7 @@ export class SuppliersService {
 
   /** Admin correction of the CASH balance (metal balances are corrected with a metal payment / conversion). */
   adjust(id: string, dto: SupplierAdjustDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `supplier-adjust:${id}`, dto, async session => {
       const s = await this.move(id, dto.type === 'INCREASE' ? dto.amountPaise : -dto.amountPaise,
         { kind: 'MANUAL', note: dto.reason, createdBy: oid(user.id) }, session);
       return balances(s);

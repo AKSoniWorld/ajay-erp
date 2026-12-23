@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { formatINR } from '../../common/utils/money';
+import { saveOnce } from '../../common/utils/once';
 import { AdjustPointsDto, LoyaltyConfigDto } from './dto/loyalty.dto';
 import { LoyaltyAccount, LoyaltyConfig, LoyaltyLedger } from './loyalty.schema';
 
@@ -23,6 +24,7 @@ export class LoyaltyService {
     @InjectModel(LoyaltyAccount.name) private accounts: Model<LoyaltyAccount>,
     @InjectModel(LoyaltyLedger.name) private ledger: Model<LoyaltyLedger>,
     @InjectModel(LoyaltyConfig.name) private cfg: Model<LoyaltyConfig>,
+    @InjectConnection() private conn: Connection,
   ) {}
 
   async rules(): Promise<LoyaltyRules> {
@@ -37,8 +39,8 @@ export class LoyaltyService {
     return this.rules();
   }
 
-  async balance(customerId: string) {
-    const a = await this.accounts.findOne({ customerId: oid(customerId) }).lean();
+  async balance(customerId: string, session?: ClientSession) {
+    const a = await this.accounts.findOne({ customerId: oid(customerId) }).session(session ?? null).lean();
     const r = await this.rules();
     return { customerId, points: a?.points ?? 0, lifetimeEarned: a?.lifetimeEarned ?? 0, valuePaise: (a?.points ?? 0) * r.redeemPaisePerPoint, rules: r };
   }
@@ -79,10 +81,16 @@ export class LoyaltyService {
     return pts;
   }
 
-  /** A credit note takes back the points its bill earned (as far as the customer still has them). */
-  async reverseEarn(i: { customerId: string; invoiceId: string; creditNoteNumber: string; branchId: string; actorId: string }, session: ClientSession) {
-    const earned = await this.ledger.find({ invoiceId: oid(i.invoiceId), kind: 'EARN' }).session(session).lean();
-    const pts = earned.reduce((s, e) => s + e.points, 0);
+  /** A credit note gives back the points that were used for the returned goods. */
+  async giveBack(i: { customerId: string; points: number; valuePaise: number; invoiceId: string; creditNoteNumber: string; branchId: string; actorId: string }, session: ClientSession) {
+    const a = await this.accounts.findOneAndUpdate({ customerId: oid(i.customerId) }, { $inc: { points: i.points }, $setOnInsert: { customerId: oid(i.customerId) } }, { new: true, upsert: true, session });
+    await this.ledger.create([{ customerId: a.customerId, kind: 'REVERSE_REDEEM', points: i.points, balanceAfter: a.points, valuePaise: i.valuePaise, invoiceId: oid(i.invoiceId), invoiceNumber: i.creditNoteNumber,
+      branchId: oid(i.branchId), note: 'Credit note', createdBy: oid(i.actorId) }], { session });
+  }
+
+  /** A credit note takes back the points that the returned goods had earned (as far as the customer still has them). */
+  async reverseEarn(i: { customerId: string; points: number; invoiceId: string; creditNoteNumber: string; branchId: string; actorId: string }, session: ClientSession) {
+    const pts = i.points;
     if (pts < 1) return 0;
     const a = await this.accounts.findOne({ customerId: oid(i.customerId) }).session(session).lean();
     const take = Math.min(pts, a?.points ?? 0);
@@ -97,12 +105,14 @@ export class LoyaltyService {
   /** Admin correction (+ or −). Never below zero. */
   async adjust(dto: AdjustPointsDto, user: AuthUser) {
     if (!dto.points) throw new BadRequestException('Points cannot be zero');
-    const upd = await this.accounts.findOneAndUpdate(
-      { customerId: oid(dto.customerId), ...(dto.points < 0 && { points: { $gte: -dto.points } }) },
-      { $inc: { points: dto.points, ...(dto.points > 0 && { lifetimeEarned: dto.points }) }, $setOnInsert: { customerId: oid(dto.customerId) } }, { new: true, upsert: dto.points > 0 });
-    if (!upd) throw new BadRequestException('The customer does not have that many points');
-    await this.ledger.create([{ customerId: upd.customerId, kind: 'ADJUST', points: dto.points, balanceAfter: upd.points, note: dto.reason, createdBy: oid(user.id) }]);
-    return this.balance(dto.customerId);
+    return saveOnce(this.conn, 'loyalty-adjust', dto, async session => {
+      const upd = await this.accounts.findOneAndUpdate(
+        { customerId: oid(dto.customerId), ...(dto.points < 0 && { points: { $gte: -dto.points } }) },
+        { $inc: { points: dto.points, ...(dto.points > 0 && { lifetimeEarned: dto.points }) }, $setOnInsert: { customerId: oid(dto.customerId) } }, { new: true, upsert: dto.points > 0, session });
+      if (!upd) throw new BadRequestException('The customer does not have that many points');
+      await this.ledger.create([{ customerId: upd.customerId, kind: 'ADJUST', points: dto.points, balanceAfter: upd.points, note: dto.reason, createdBy: oid(user.id) }], { session });
+      return this.balance(dto.customerId, session);
+    });
   }
 
   async statement(customerId: string, page: number, limit: number) {

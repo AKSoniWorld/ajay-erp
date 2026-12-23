@@ -1,6 +1,6 @@
 import type { Permission, Role } from '@ajay/shared';
 import { hasPermission } from '@ajay/shared';
-import { ArrowLeftRight, BarChart3, BellRing, BookOpen, Boxes, Building2, Coins, FileText, Gem, Hammer, HardDrive, Landmark, LayoutDashboard, MessageSquare, PiggyBank, Receipt, RefreshCw, ScrollText, Star, Truck, UserCog, Users } from 'lucide-react';
+import { ArrowLeftRight, BadgePercent, BarChart3, BellRing, BookOpen, Boxes, Building2, Coins, FileText, Gem, Hammer, HardDrive, Landmark, LayoutDashboard, MessageSquare, PiggyBank, QrCode, Receipt, RefreshCw, ScrollText, Star, Truck, UserCog, Users } from 'lucide-react';
 //import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -37,6 +37,8 @@ export const NAV: NavGroup[] = [
     { to: '/karigar', label: 'Karigars', icon: Hammer, perm: 'karigar.manage' }] },
   { title: 'Money', items: [
     { to: '/rates', label: 'Rates', icon: Coins },
+    { to: '/discount-limit', label: 'Staff discount limit', icon: BadgePercent, roles: ['ADMIN', 'OWNER'] },
+    { to: '/upi', label: 'UPI ID for the QR', icon: QrCode, roles: ['ADMIN', 'OWNER'] },
     { to: '/daybook', label: 'Day book & cash', icon: BookOpen, roles: ['ADMIN', 'OWNER'] },
     { to: '/reports', label: 'Reports', icon: BarChart3, perm: 'report.view' }] },
   { title: 'Admin', items: [

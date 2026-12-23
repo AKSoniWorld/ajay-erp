@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { AuthUser, DEFAULT_INVOICE_TEMPLATE, InvoiceTemplateConfig, sanitizeTemplate } from '@ajay/shared';
+import { AuthUser, DEFAULT_INVOICE_TEMPLATE, InvoiceTemplateConfig, Paper, sanitizeTemplate } from '@ajay/shared';
 import { calculate, toCustomerInvoice } from '../../engines/pricing.engine';
 import { BranchesService } from '../branches/branches.service';
 import { InvoiceTemplate } from './template.schema';
@@ -71,7 +71,7 @@ export class TemplatesService {
   }
 
   /** A sample invoice drawn with the template being edited (nothing is saved). */
-  async preview(input: { config: unknown; paper?: 'A4' | 'A5'; taxMode?: 'GST' | 'NON_GST'; branchId?: string }, user: AuthUser): Promise<Buffer> {
+  async preview(input: { config: unknown; paper?: Paper; taxMode?: 'GST' | 'NON_GST'; branchId?: string }, user: AuthUser): Promise<Buffer> {
     const config = this.safe(input.config), taxMode = input.taxMode ?? 'GST';
     const branchId = input.branchId ?? (user.branchIds[0] ?? (await this.branches.list(user) as any[])[0]?._id);
     if (!branchId) throw new BadRequestException('No branch to show on the sample');

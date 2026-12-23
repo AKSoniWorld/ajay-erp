@@ -68,7 +68,7 @@ export class BooksService {
     return buildCashBook(entries, { title, openingPaise: opening, from, to: r.toStr, withMode });
   }
   cashBook(q: BooksQueryDto, u: AuthUser) { return this.book(q, u, ['CASH'], 'Cash book', false); }
-  digitalBook(q: BooksQueryDto, u: AuthUser) { return this.book(q, u, ['UPI', 'CARD'], 'UPI and card book', true); }
+  digitalBook(q: BooksQueryDto, u: AuthUser) { return this.book(q, u, ['UPI', 'CARD', 'BANK'], 'UPI, card and bank book', true); }
 
   async incomeStatement(q: BooksQueryDto, u: AuthUser): Promise<Report> {
     const { r, inv, pur } = await this.load(q, u);

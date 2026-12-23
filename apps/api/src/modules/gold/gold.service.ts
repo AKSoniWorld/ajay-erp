@@ -3,6 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { formatINR } from '../../common/utils/money';
+import { once, saveOnce } from '../../common/utils/once';
 import { financialYearCode } from '../../engines/numbering';
 import { AccountsService } from '../accounts/accounts.service';
 import { BranchesService } from '../branches/branches.service';
@@ -65,7 +66,8 @@ export class GoldService {
       throw new ConflictException({ code: 'RATE_CHANGED', message: `The ${karat}K rate changed to ${formatINR(rate.ratePerGramPaise)}/g while you were working. Check the new figures and confirm again.`, ratePerGramPaise: rate.ratePerGramPaise });
   }
   private view(l: any) { const o = l.toJSON ? l.toJSON() : l; return { ...o, remainingGrams: o.remainingMg / 1000, goldGrams: o.goldMg / 1000 }; }
-  private async existing(requestId?: string) { return requestId ? this.lots.findOne({ requestId }) : null; }
+  /** An entitlement that was already made with this request id. */
+  private async existing(requestId: string) { const l: any = await this.lots.findOne({ requestId }); return l && { ...this.view(l), savedEarlierAt: l.createdAt }; }
 
   // ---------- preview (no writes) ----------
   async preview(dto: GoldPreviewDto, user: AuthUser) {
@@ -91,27 +93,24 @@ export class GoldService {
 
   // ---------- 1. dairy rate cut ----------
   async convertDairy(dto: DairyConversionDto, user: AuthUser) {
-    const seen = await this.existing(dto.requestId); if (seen) return this.view(seen);
-    try {
-      return await this.conn.transaction(async session => {
-        const s = await this.dairy.forGold(dto.schemeId, session);
-        this.assertBranch(user, s.branchId);
-        const amount = dto.amountPaise ?? s.balancePaise;
-        if (amount < 1) throw new BadRequestException('This scheme has no balance to convert');
-        if (amount > s.balancePaise) throw new BadRequestException('Amount exceeds the scheme balance');
-        const rate = await this.lockedRate(s.branchId, dto.karat, session);
-        this.assertRateNotMoved(dto.expectedRatePaise, rate, dto.karat);
-        const goldMg = mgFor(amount, rate.ratePerGramPaise);
-        if (goldMg < 1) throw new BadRequestException('The amount is too small to buy 1 mg of gold');
-        const converted = valueFor(goldMg, rate.ratePerGramPaise);      // the leftover (< 1 mg of money) simply stays in the scheme
-        const entitlementNo = await this.nextNo(s.branchId, 'GC', session);
-        const d = await this.dairy.convertToGold({ schemeId: dto.schemeId, amountPaise: converted, confirmForfeitBonus: dto.confirmForfeitBonus,
-          entitlementNo, goldMg, karat: dto.karat, actorId: user.id }, session);
-        return this.issue({ entitlementNo, type: 'DAIRY_CONVERSION', customerId: s.customerId, branchId: s.branchId, karat: dto.karat, rate, amountPaise: converted, goldMg,
-          residuePaise: 0, source: { kind: 'DAIRY', schemeId: String(s._id), schemeNo: s.schemeNo, forfeitedBonus: d.forfeitedBonus }, note: dto.note, requestId: dto.requestId,
-          dairyLedgerId: d.ledgerId }, user, session);
-      });
-    } catch (e: any) { if (e?.code === 11000 && dto.requestId) { const x = await this.existing(dto.requestId); if (x) return this.view(x); } throw e; }
+    return once<any>(dto.requestId, r => this.existing(r), () => this.conn.transaction(async session => {
+      const s = await this.dairy.forGold(dto.schemeId, session);
+      this.assertBranch(user, s.branchId);
+      const amount = dto.amountPaise ?? s.balancePaise;
+      if (amount < 1) throw new BadRequestException('This scheme has no balance to convert');
+      if (amount > s.balancePaise) throw new BadRequestException('Amount exceeds the scheme balance');
+      const rate = await this.lockedRate(s.branchId, dto.karat, session);
+      this.assertRateNotMoved(dto.expectedRatePaise, rate, dto.karat);
+      const goldMg = mgFor(amount, rate.ratePerGramPaise);
+      if (goldMg < 1) throw new BadRequestException('The amount is too small to buy 1 mg of gold');
+      const converted = valueFor(goldMg, rate.ratePerGramPaise);      // the leftover (< 1 mg of money) simply stays in the scheme
+      const entitlementNo = await this.nextNo(s.branchId, 'GC', session);
+      const d = await this.dairy.convertToGold({ schemeId: dto.schemeId, amountPaise: converted, confirmForfeitBonus: dto.confirmForfeitBonus,
+        entitlementNo, goldMg, karat: dto.karat, actorId: user.id }, session);
+      return this.issue({ entitlementNo, type: 'DAIRY_CONVERSION', customerId: s.customerId, branchId: s.branchId, karat: dto.karat, rate, amountPaise: converted, goldMg,
+        residuePaise: 0, source: { kind: 'DAIRY', schemeId: String(s._id), schemeNo: s.schemeNo, forfeitedBonus: d.forfeitedBonus }, note: dto.note, requestId: dto.requestId,
+        dairyLedgerId: d.ledgerId }, user, session);
+    }));
   }
 
   // ---------- 2. gold rate-locked advance ----------
@@ -120,23 +119,20 @@ export class GoldService {
     await this.branches.assertAllExist([dto.branchId]);
     await this.customers.findOne(dto.customerId);
     if (dto.from === 'PAYMENT' && !dto.mode) throw new BadRequestException('Payment mode is required');
-    const seen = await this.existing(dto.requestId); if (seen) return this.view(seen);
-    try {
-      return await this.conn.transaction(async session => {
-        const rate = await this.lockedRate(dto.branchId, dto.karat, session);
-        this.assertRateNotMoved(dto.expectedRatePaise, rate, dto.karat);
-        const goldMg = mgFor(dto.amountPaise, rate.ratePerGramPaise);
-        if (goldMg < 1) throw new BadRequestException('The amount is too small to buy 1 mg of gold');
-        const converted = valueFor(goldMg, rate.ratePerGramPaise), residue = dto.amountPaise - converted;
-        const entitlementNo = await this.nextNo(dto.branchId, 'GL', session);
-        const ref = { entitlementNo, branchId: dto.branchId, userId: user.id };
-        if (dto.from === 'ADVANCE_BALANCE') await this.accounts.advanceToGold(dto.customerId, converted, ref, session);   // guarded: cannot exceed the advance held
-        else if (residue > 0) await this.accounts.advanceFromGold(dto.customerId, residue, { ...ref, note: `Part of payment too small to buy gold (${entitlementNo})` }, session);
-        return this.issue({ entitlementNo, type: 'LOCKED_ADVANCE', customerId: oid(dto.customerId), branchId: oid(dto.branchId), karat: dto.karat, rate, amountPaise: converted, goldMg,
-          residuePaise: dto.from === 'PAYMENT' ? residue : 0,
-          source: dto.from === 'PAYMENT' ? { kind: 'PAYMENT', mode: dto.mode, ref: dto.ref } : { kind: 'ADVANCE_BALANCE' }, note: dto.note, requestId: dto.requestId }, user, session);
-      });
-    } catch (e: any) { if (e?.code === 11000 && dto.requestId) { const x = await this.existing(dto.requestId); if (x) return this.view(x); } throw e; }
+    return once<any>(dto.requestId, r => this.existing(r), () => this.conn.transaction(async session => {
+      const rate = await this.lockedRate(dto.branchId, dto.karat, session);
+      this.assertRateNotMoved(dto.expectedRatePaise, rate, dto.karat);
+      const goldMg = mgFor(dto.amountPaise, rate.ratePerGramPaise);
+      if (goldMg < 1) throw new BadRequestException('The amount is too small to buy 1 mg of gold');
+      const converted = valueFor(goldMg, rate.ratePerGramPaise), residue = dto.amountPaise - converted;
+      const entitlementNo = await this.nextNo(dto.branchId, 'GL', session);
+      const ref = { entitlementNo, branchId: dto.branchId, userId: user.id };
+      if (dto.from === 'ADVANCE_BALANCE') await this.accounts.advanceToGold(dto.customerId, converted, ref, session);   // guarded: cannot exceed the advance held
+      else if (residue > 0) await this.accounts.advanceFromGold(dto.customerId, residue, { ...ref, note: `Part of payment too small to buy gold (${entitlementNo})` }, session);
+      return this.issue({ entitlementNo, type: 'LOCKED_ADVANCE', customerId: oid(dto.customerId), branchId: oid(dto.branchId), karat: dto.karat, rate, amountPaise: converted, goldMg,
+        residuePaise: dto.from === 'PAYMENT' ? residue : 0,
+        source: dto.from === 'PAYMENT' ? { kind: 'PAYMENT', mode: dto.mode, ref: dto.ref } : { kind: 'ADVANCE_BALANCE' }, note: dto.note, requestId: dto.requestId }, user, session);
+    }));
   }
 
   /** Creates the lot and its first (CREDIT) ledger line. */
@@ -217,7 +213,7 @@ export class GoldService {
   }
 
   adjust(id: string, dto: AdjustGoldDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `gold-adjust:${id}`, dto, async session => {
       const lot = await this.lots.findById(id).session(session);
       if (!lot) throw new NotFoundException('Gold entitlement not found');
       const credit = dto.type === 'CREDIT';

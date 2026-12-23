@@ -85,7 +85,7 @@ Rollback: `git checkout <previous tag>` and run the `up -d --build` again; if da
 | Symptom | Likely cause / fix |
 |---|---|
 | API restarts, "not master / transactions" errors | MongoDB replica set not initiated — `docker compose … logs mongo`; wait for the healthcheck or run `rs.initiate` in `mongosh`. |
-| PDFs show "Rs." instead of ₹ | Noto Sans missing — the Docker image installs it; outside Docker set `PDF_FONT_DIR`. |
+| PDFs show "Rs." instead of ₹ | The font files are missing. PDFs use Noto Sans when it is installed (the Docker image installs it, or set `PDF_FONT_DIR`), otherwise Fira Sans from `apps/api/assets/fonts`. Copy that folder to the server together with `apps/api/dist`. |
 | HTTPS certificate not issued | DNS A record wrong, or ports 80/443 blocked; check `docker compose … logs caddy`. |
 | Dates/numbers off around midnight | The server runs in IST (`TZ=Asia/Kolkata`); financial-year numbering also uses IST. |
 | Camera QR scan does not start | The page must be opened over HTTPS (Caddy does this) or localhost, and the browser's camera permission must be allowed. A handheld QR scanner works without the camera — it types the code like a keyboard. |
@@ -100,8 +100,8 @@ Rollback: `git checkout <previous tag>` and run the `up -d --build` again; if da
 ## 10. Hardware
 - **QR scanning**: a USB/Bluetooth handheld scanner that types the code and presses Enter works as is (the New bill search box accepts `AJ:<SKU>`); phones and tablets can use the camera scanner in the app.
 - **Tag printers**: 40×25 or 50×25 mm gap-sensor label printers. Set the size, language (ESC/POS or TSPL) and connection on the Branches screen. Try **Browser print** first; use **Direct USB** only on Chrome/Edge. Calibrate the label gap on the printer, then print a test tag.
-- **Receipts and bills**: PDFs print from the browser on **A4 or A5** (A5 = half of A4; defaults set per branch, switchable per print). In the print dialog choose the matching paper and set scale to 100% ("actual size"), not "fit to page". Thermal bill printing is not set up.
-- **Clock**: keep server and tills on the correct time (IST); bills, rate history and the daily cash limit use it.
+- **Receipts and bills**: PDFs print from the browser on **A4 or A5** (A5 = half of A4; defaults set per branch, switchable per print). In the print dialog choose the matching paper and set scale to 100% ("actual size"), not "fit to page". For a thermal printer choose **80 mm**: install its driver, choose the 80 mm roll as paper and no margins.
+- **Clock**: keep server and tills on the correct time (IST); bills, rate history and the day book use it.
 
 ## 11. First week
 Run `docs/TEST_CHECKLIST.md` on the real server before the first customer bill. Keep the old billing method alongside for the first days. Check **Sync → Needs review** and the Admin overview every evening. Test a backup restore once (§4) before relying on backups.

@@ -1,7 +1,8 @@
+import type { Paper } from '@ajay/shared';
 import { apiBlob } from './api';
 
 /** Opens a server PDF in a new tab (the tab is opened first so the browser's pop-up blocker allows it). */
-export async function openPdf(path: string, size?: 'A4' | 'A5') {
+export async function openPdf(path: string, size?: Paper) {
   const tab = window.open('', '_blank');
   try {
     const url = URL.createObjectURL(await apiBlob(size ? `${path}${path.includes('?') ? '&' : '?'}size=${size}` : path));

@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
+import { saveOnce } from '../../common/utils/once';
 import { istRange } from '../../common/utils/time';
 import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
@@ -54,7 +55,7 @@ export class DiamondService {
     const copies = dto.copies ?? 1;
     if (copies > 1 && dto.certNo) throw new BadRequestException('A certificate number belongs to one stone: enter certified stones one at a time');
     if (dto.kind === 'GEMSTONE' && !dto.gemName) throw new BadRequestException('Say which stone it is (ruby, emerald …)');
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, 'stones', dto, async session => {
       const out: any[] = [];
       for (let n = 0; n < copies; n++) {
         const stoneNo = await this.numbering.next(dto.branchId, 'DS', session);
@@ -190,10 +191,10 @@ export class DiamondService {
     }
   }
 
-  /** A credit note brings the piece back: its stones return to "set in the piece". */
-  async release(invoiceId: string, creditNoteNumber: string, userId: string, session: ClientSession) {
+  /** A credit note brings a piece back: its stones return to "set in the piece". `productIds` = the pieces that came back. */
+  async release(invoiceId: string, creditNoteNumber: string, userId: string, session: ClientSession, productIds: string[]) {
     const now = new Date();
-    for (const s of await this.stones.find({ invoiceId: oid(invoiceId), status: 'SOLD' }).session(session))
+    for (const s of await this.stones.find({ invoiceId: oid(invoiceId), status: 'SOLD', setInProductId: { $in: productIds.map(oid) } }).session(session))
       await this.stones.updateOne({ _id: s._id }, { $set: { status: 'SET' }, $unset: { invoiceId: 1, invoiceNumber: 1, soldAt: 1 }, $push: { events: { type: 'RETURNED', at: now, ref: creditNoteNumber, by: userId } } }, { session });
   }
 

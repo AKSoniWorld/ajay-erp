@@ -1,5 +1,6 @@
 import { IsBoolean, IsIn, IsInt, IsMongoId, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 const MG = 100_000_000;
 export class CreateKarigarDto {
@@ -20,6 +21,7 @@ export class CreateJobDto {
   @IsMongoId() branchId: string;
   @IsString() @MinLength(2) @MaxLength(200) description: string;
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) dueDate?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 class MetalFields {
   @IsIn(['GOLD', 'SILVER']) metal: 'GOLD' | 'SILVER';
@@ -29,13 +31,20 @@ class MetalFields {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
 }
 /** Metal given to the karigar. fromRawStock = take it out of the branch's raw (old) metal stock. */
-export class IssueMetalDto extends MetalFields { @IsOptional() @IsBoolean() fromRawStock?: boolean }
-export class ReturnMetalDto extends MetalFields { @IsOptional() @IsBoolean() toRawStock?: boolean }
+export class IssueMetalDto extends MetalFields {
+  @IsOptional() @IsBoolean() fromRawStock?: boolean;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
+}
+export class ReturnMetalDto extends MetalFields {
+  @IsOptional() @IsBoolean() toRawStock?: boolean;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
+}
 /** Finished goods back from the karigar, with the labour charge. They always go into the branch's combined stock (category and number of pieces needed), so they are never "lost" between the karigar and the shop. */
 export class ReceiveGoodsDto extends MetalFields {
   @IsOptional() @IsInt() @Min(0) labourPaise?: number;
   @IsMongoId() categoryId: string;
   @IsInt() @Min(1) pieces: number;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class KarigarStockQueryDto {
   @IsOptional() @IsMongoId() branchId?: string;
@@ -44,9 +53,10 @@ export class KarigarStockQueryDto {
 export class PayKarigarDto {
   @IsMongoId() branchId: string;
   @IsInt() @Min(100) amountPaise: number;
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(PAY_MODES as unknown as string[]) mode: PayMode;
   @IsOptional() @IsMongoId() jobId?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class JobListQueryDto extends PageQueryDto {
   @IsOptional() @IsMongoId() karigarId?: string;

@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { todayIST } from '@/lib/format';
 import { Money } from '@/components/ui/Money';
 import { useActiveBranch } from '@/lib/hooks';
+import { RateNotice } from '@/features/rates/RateNotice';
 
 const Tile = ({ label, children, sub }: { label: string; children: React.ReactNode; sub?: string }) => (
   <div className="rounded-lg border border-line bg-paper p-4">
@@ -26,6 +27,7 @@ export function HomePage() {
       <h1 className="font-display text-2xl">Good day, {user.name.split(' ')[0]}</h1>
       <p className="mt-1 text-sm text-muted">{isAdmin ? 'All branches' : branch ? branch.name : ''} · {user.role === 'STAFF' ? 'your sales today' : 'today'}</p>
 
+      <RateNotice className="mt-4" />
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="Bills">{sales.isLoading ? '…' : t?.invoices ?? 0}</Tile>
         <Tile label="Net sales" sub="after returns"><Money paise={t?.netPaise ?? 0} decimals={false} /></Tile>

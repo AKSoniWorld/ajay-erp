@@ -1,11 +1,12 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
-import { AuthUser, hasPermission } from '@ajay/shared';
+import { AuthUser, Paper, fullPricePaise, hasPermission, manualRateTooFar, priceReturn, returnableItems, settlementProblem, staffDiscountProblem, suggestSettlement } from '@ajay/shared';
 //import { CASH_LIMIT_PAISE } from '../../common/constants';
 import { canonicalJson } from '../../common/utils/canonical-json';
 import { formatINR } from '../../common/utils/money';
+import { saveOnce } from '../../common/utils/once';
 import { calculate, toCustomerInvoice } from '../../engines/pricing.engine';
 import { ExchangeInput, exchangeRateKey, priceExchangeItems } from '../../engines/exchange';
 import { priceLine } from '../../engines/line-pricing';
@@ -30,13 +31,12 @@ import { ExchangeService } from '../exchange/exchange.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { EffectiveRate, RatesService } from '../rates/rates.service';
 import {
-  CancelDto, CreateDraftDto, CreditNoteDto, FinalizeDto, InvoiceQueryDto, LineDto, QuoteDto,
+  CancelDto, CreateDraftDto, CreditNoteDto, FinalizeDto, InvoiceQueryDto, LineDto, QuoteDto, ReturnQuoteDto,
   SearchQueryDto, UpdateDraftDto,
 } from './dto/pos.dto';
 import { Invoice } from './invoice.schema';
 
 const sum = (xs: { amountPaise: number }[]) => xs.reduce((s, x) => s + x.amountPaise, 0);
-const MAX_MANUAL_RATE_GAP = 0.25;   // a rate typed on a bill may differ from the branch's rate by at most 25% (typo guard)
 const SALE_GRADES = ['GOLD_24K', 'GOLD_22K', 'GOLD_18K', 'SILVER'];
 interface BuildExtra { branchId?: string; rateOverrides?: Record<string, number>; overriddenBy?: string; gold?: GoldUseDto[]; loyaltyPoints?: number; metalAccountFineMg?: number }
 const cleanOverrides = (ov?: Record<string, number | undefined> | null): Record<string, number> =>
@@ -55,6 +55,7 @@ export function computeHash(d: any): string {
     ...(d.gold?.length ? { gold: d.gold } : {}),
     ...(d.loyalty?.points ? { loyalty: d.loyalty } : {}),
     ...(d.metalAccount?.fineMg ? { metalAccount: d.metalAccount } : {}),   // only when gold was used, so seals of older invoices stay valid
+    ...(d.settlement ? { settlement: d.settlement } : {}),                 // only on credit notes made since items can be returned one by one
   })).digest('hex');
 }
 
@@ -65,7 +66,8 @@ export interface FinalizeOpts {
 }
 
 @Injectable()
-export class PosService {
+export class PosService implements OnModuleInit {
+  private readonly log = new Logger(PosService.name);
   constructor(
     @InjectModel(Invoice.name) private model: Model<Invoice>,
     @InjectModel(Product.name) private products: Model<Product>,
@@ -110,7 +112,7 @@ export class PosService {
   // ---------------- pricing ----------------
   /**
    * Server-side pricing from current products + rates. Client totals/rates are never trusted.
-   * Sale lines: net weight Ãƒâ€” grade rate. Old metal: fine weight (net Ãƒâ€” purity%) Ãƒâ€” exchange rate.
+   * Sale lines: net weight × grade rate. Old metal: fine weight (net × purity%) × exchange rate.
    */
   private async build(items: LineDto[], exchangeInputs: ExchangeInput[] = [], dairyInputs: DairyUseDto[] = [], advancePaise = 0,
     session?: ClientSession, customerId?: string, taxMode: 'GST' | 'NON_GST' = 'GST', asOf?: Date, discountPaise = 0, extra: BuildExtra = {}) {
@@ -137,6 +139,7 @@ export class PosService {
     //   };
     // });
 
+      const ownMaking: number[] = [];                    // the making charge by each item's own setting, for the staff discount limit
       const lines = items.map(it => {
       const p = byId.get(it.productId);
       if (!p || !p.active) throw new BadRequestException(`Product ${it.productId} is unavailable`);
@@ -161,6 +164,7 @@ export class PosService {
         throw new BadRequestException(e.message);
       }
 
+      ownMaking.push(priceLine(p, qty, rateUsed).making);
       return {
         productId: p._id, name: p.name, sku: p.sku, hsn: p.hsn, metal: p.metal, karat: p.karat, purityPct: p.purityPct,
         grossMg: p.grossMg, netMg: p.netMg, qty,
@@ -179,7 +183,7 @@ export class PosService {
     try { exchanges = priceExchangeItems(exchangeInputs, exRates); }
     catch (e: any) { throw new BadRequestException(e.message); }
 
-    // Dairy comes last in the calculation order: subtotal (after old metal) Ã¢â€ â€™ minus dairy Ã¢â€ â€™ final payable
+    // Dairy comes last in the calculation order: subtotal (after old metal) → minus dairy → final payable
     const dairyCheck = await this.dairy.checkUse(dairyInputs, customerId, session);
     // Gold entitlement: valued at the rate this bill uses for that purity, limited to the gold of that purity on the bill
     const goldCheck = await this.gold.checkUse(extra.gold ?? [], customerId, rates, lines as any, session);
@@ -207,7 +211,8 @@ export class PosService {
 
     const exSnapshot = Object.fromEntries(exchanges.map(e => exchangeRateKey(e.metal))
       .map(k => [`EXCHANGE_${k}`, exRates[k]]));
-    return { lines, totals, rates: { ...rates, ...exSnapshot }, exchanges,
+    return { fullPrice: fullPricePaise(lines.map((l, n) => ({ ...l, ownMaking: ownMaking[n] })), totals.gstRate),
+      lines, totals, rates: { ...rates, ...exSnapshot }, exchanges,
       dairy: dairyInputs.map(d => ({ schemeId: d.schemeId, amountPaise: d.amountPaise, confirmForfeitBonus: d.confirmForfeitBonus ?? false })),
       gold: goldCheck.items, metalAccount: metalCheck, loyalty: loyaltyCheck, loyaltyEarn: await this.loyalty.previewEarn(totals.taxable, customerId), advancePaise, rateOverrides: overrides };
   }
@@ -218,7 +223,7 @@ export class PosService {
     for (const [grade, paise] of Object.entries(overrides)) {
       if (!SALE_GRADES.includes(grade)) throw new BadRequestException(`Unknown rate grade ${grade}`);
       const b = base[grade];
-      if (b && Math.abs(paise - b.ratePerGramPaise) / b.ratePerGramPaise > MAX_MANUAL_RATE_GAP)
+      if (b && manualRateTooFar(paise, b.ratePerGramPaise))
         throw new BadRequestException(`${grade.replace('_', ' ')} rate ${formatINR(paise)}/g is more than 25% away from the current rate ${formatINR(b.ratePerGramPaise)}/g. Please check the amount.`);
       out[grade] = { rateId: b?.rateId ?? '', ratePerGramPaise: paise, source: 'MANUAL',
         ...(b && { baseRatePerGramPaise: b.ratePerGramPaise }), ...(by && { overriddenBy: by }) };
@@ -242,6 +247,13 @@ export class PosService {
       throw new ForbiddenException('You are not allowed to change the metal rate on a bill');
   }
 
+  /** Sales staff may give at most the discount that the admin or the branch's owner has set. Lowering the making charge counts too. */
+  private async assertStaffDiscount(user: AuthUser, branchId: any, b: { fullPrice: number; totals: { grossTotal: number } }) {
+    if (user.role !== 'STAFF') return;
+    const problem = staffDiscountProblem((await this.branches.findOne(String(branchId))).staffDiscount, b.fullPrice, b.totals.grossTotal);
+    if (problem) throw new ForbiddenException({ code: 'STAFF_DISCOUNT', message: problem });
+  }
+
   async quote(dto: QuoteDto, user: AuthUser) {
     await this.assertBranch(user, dto.branchId);
     const taxMode = dto.taxMode ?? await this.taxModeFor(dto.branchId);
@@ -249,6 +261,7 @@ export class PosService {
     this.assertCanEditRate(user, dto.rateOverrides as any); this.assertCanUseGold(user, dto.gold); this.assertCanUseMetal(user, dto.metalAccountFineMg);
     const result = await this.build(dto.lines, dto.exchanges, dto.dairy, dto.advancePaise, undefined, dto.customerId,
       taxMode, undefined, dto.discountPaise ?? 0, { branchId: dto.branchId, rateOverrides: dto.rateOverrides as any, overriddenBy: user.id, gold: dto.gold, loyaltyPoints: dto.loyaltyPoints, metalAccountFineMg: dto.metalAccountFineMg });
+    await this.assertStaffDiscount(user, dto.branchId, result);
     return { ...result, taxMode };
   }
 
@@ -266,7 +279,8 @@ export class PosService {
   }
 
   // ---------------- drafts ----------------
-  async createDraft(dto: CreateDraftDto, user: AuthUser, opts: { asOf?: Date } = {}) {
+  /** `asOf` and `offline`: a bill that was made without internet. The customer has paid already, so it is kept in any case and checked when it is finished. */
+  async createDraft(dto: CreateDraftDto, user: AuthUser, opts: { asOf?: Date; offline?: FinalizeOpts['offline'] } = {}) {
     await this.assertBranch(user, dto.branchId);
     if (dto.clientUuid) {
       const existing = await this.model.findOne({ clientUuid: dto.clientUuid });
@@ -276,9 +290,11 @@ export class PosService {
     const taxMode = dto.taxMode ?? await this.taxModeFor(dto.branchId);
     await this.assertTaxModeAllowed(dto.branchId, taxMode);
     this.assertCanEditRate(user, dto.rateOverrides as any); this.assertCanUseGold(user, dto.gold); this.assertCanUseMetal(user, dto.metalAccountFineMg);
-    const b = await this.build(dto.lines, dto.exchanges, dto.dairy, dto.advancePaise, undefined, dto.customerId,
+    const { fullPrice, ...b } = await this.build(dto.lines, dto.exchanges, dto.dairy, dto.advancePaise, undefined, dto.customerId,
       taxMode, opts.asOf, dto.discountPaise ?? 0, { branchId: dto.branchId, rateOverrides: dto.rateOverrides as any, overriddenBy: user.id, gold: dto.gold, loyaltyPoints: dto.loyaltyPoints, metalAccountFineMg: dto.metalAccountFineMg });
+    if (!opts.asOf) await this.assertStaffDiscount(user, dto.branchId, { fullPrice, totals: b.totals });
     return this.model.create({
+      ...(opts.offline && { offline: true, provisionalNo: opts.offline.provisionalNo, deviceId: opts.offline.deviceId }),
       branchId: new Types.ObjectId(dto.branchId), customerId: dto.customerId && new Types.ObjectId(dto.customerId),
       ...b, ...(Object.keys(b.rateOverrides).length && { rateOverrideBy: new Types.ObjectId(user.id) }), taxMode, remarks: dto.remarks, clientUuid: dto.clientUuid, createdBy: new Types.ObjectId(user.id),
     } as any);
@@ -314,11 +330,12 @@ export class PosService {
       if (dto.gold !== undefined) this.assertCanUseGold(user, dto.gold);
       const goldIn = dto.gold !== undefined ? dto.gold : (inv.gold ?? []).map(g => ({ entitlementId: g.entitlementId, goldMg: g.goldMg }));
       const ovIn = dto.rateOverrides !== undefined ? dto.rateOverrides : (inv.rateOverrides ?? {});
-      const built = await this.build(lineInputs, exInputs, dairyInputs, advanceIn, undefined, customerId,
+      const { fullPrice, ...built } = await this.build(lineInputs, exInputs, dairyInputs, advanceIn, undefined, customerId,
         taxMode, undefined, discountIn, { branchId: String(inv.branchId), rateOverrides: ovIn as any,
           overriddenBy: dto.rateOverrides !== undefined ? user.id : (inv.rateOverrideBy ? String(inv.rateOverrideBy) : undefined), gold: goldIn as any,
           loyaltyPoints: dto.loyaltyPoints !== undefined ? dto.loyaltyPoints : (inv.loyalty?.points ?? 0),
           metalAccountFineMg: dto.metalAccountFineMg !== undefined ? dto.metalAccountFineMg : (inv.metalAccount?.fineMg ?? 0) });
+      await this.assertStaffDiscount(user, inv.branchId, { fullPrice, totals: built.totals });
       Object.assign(set, built, { taxMode }); // always re-priced
       if (dto.rateOverrides !== undefined) set.rateOverrideBy = Object.keys(built.rateOverrides).length ? new Types.ObjectId(user.id) : null;
       // Exchange edit trail: what the items looked like before this change
@@ -341,9 +358,10 @@ export class PosService {
   }
 
   // ---------------- finalize ----------------
-  private async nextNumber(branchId: any, kind: DocKind, session: ClientSession) {
+  /** The number belongs to the financial year of the bill's own date: a bill made offline on 31 March stays in the old year's series. */
+  private async nextNumber(branchId: any, kind: DocKind, session: ClientSession, date: Date) {
     const branch = await this.branches.findOne(String(branchId));
-    const fy = financialYearCode();
+    const fy = financialYearCode(date);
     const c = await this.counters.findOneAndUpdate(
       { _id: `${kind}:${branchId}:${fy}` }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
     return formatDocNumber(branch.invoicePrefix, fy, c.seq, kind);
@@ -354,10 +372,10 @@ export class PosService {
   //   const cash = sum(payments.filter(p => p.mode === 'CASH'));
   //   if (!cash) return;
   //   if (cash + (await this.dairy.cashToday(customerId, session)) >= CASH_LIMIT_PAISE)
-  //     throw new BadRequestException('Cash receipts of Ã¢â€šÂ¹2,00,000 or more from one customer in a day are not permitted (Sec 269ST). Take the balance by UPI/card/bank transfer.');
+  //     throw new BadRequestException('Cash receipts of ₹2,00,000 or more from one customer in a day are not permitted (Sec 269ST). Take the balance by UPI/card/bank transfer.');
   // }
 
-  /** Atomic: re-price Ã¢â€ â€™ check payments Ã¢â€ â€™ number Ã¢â€ â€™ stock Ã¢â€ â€™ old-metal into raw inventory Ã¢â€ â€™ lock. Any failure rolls everything back. */
+  /** Atomic: re-price → check payments → number → stock → old-metal into raw inventory → lock. Any failure rolls everything back. */
   finalize(id: string, dto: FinalizeDto, user: AuthUser, opts: FinalizeOpts = {}) {
     return this.conn.transaction(async session => {
       const inv = await this.load(id, user, session);
@@ -382,6 +400,7 @@ export class PosService {
       if (b.totals.finalPayable !== inv.totals.finalPayable || canonicalJson(b.lines) !== canonicalJson(inv.lines)
         || canonicalJson(b.exchanges) !== canonicalJson(inv.exchanges ?? []))
         throw new ConflictException({ code: 'PRICE_CHANGED', message: 'Prices or exchange rates changed since this draft was saved. Review and save the draft again.', quote: b });
+      await this.assertStaffDiscount(user, inv.branchId, b);
 
       const payable = b.totals.finalPayable;
       const received = sum(dto.payments);
@@ -394,7 +413,8 @@ export class PosService {
       }
       // await this.assertCashLimit(dto.payments, inv.customerId, session);
 
-      const number = await this.nextNumber(inv.branchId, inv.taxMode === 'NON_GST' ? 'BOS' : 'INV', session);
+      const finalizedAt = opts.finalizedAt ?? new Date();
+      const number = await this.nextNumber(inv.branchId, inv.taxMode === 'NON_GST' ? 'BOS' : 'INV', session, finalizedAt);
       let negativeStock = false;
       for (const l of b.lines) {
         try {
@@ -428,7 +448,7 @@ export class PosService {
           invoiceId: String(inv._id), invoiceNumber: number, invoiceRatePaise: g.invoiceRatePaise, valuePaise: g.valuePaise, actorId: user.id }, session));
 
       // HUID: each hallmarked piece sold goes IN_STOCK → SOLD, once
-      await this.huid.markSold(b.lines as any, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);
+      await this.huid.markSold(b.lines as any, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id, branchId: String(inv.branchId) }, session);
       await this.diamond.markSold(b.lines as any, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);   // stones SET → SOLD, once
 
       // Metal account: gold taken from the customer's account, guarded, with a statement line linked to this bill
@@ -441,13 +461,11 @@ export class PosService {
       const loyaltyEarned = inv.customerId
         ? await this.loyalty.earn({ customerId: String(inv.customerId), taxablePaise: b.totals.taxable, invoiceId: String(inv._id), invoiceNumber: number, branchId: String(inv.branchId), actorId: user.id }, session) : 0;
 
-      // Customer accounts (separate from dairy): advance used, due created Ã¢â‚¬â€ same transaction
+      // Customer accounts (separate from dairy): advance used, due created — same transaction
       if (b.advancePaise)
         await this.accounts.useAdvance(String(inv.customerId), b.advancePaise, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);
       if (duePaise)
         await this.accounts.addDue(String(inv.customerId), duePaise, { invoiceId: String(inv._id), invoiceNumber: number, userId: user.id }, session);
-
-      const finalizedAt = opts.finalizedAt ?? new Date();
 
       const hashInput = {
         number, type: 'SALE', taxMode: inv.taxMode ?? 'GST',
@@ -468,49 +486,121 @@ export class PosService {
     });
   }
 
-  // ---------------- credit note (full reversal) ----------------
-  creditNote(id: string, dto: CreditNoteDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
-      const orig = await this.load(id, user, session);
-      if (orig.type !== 'SALE' || orig.status !== 'FINAL') throw new BadRequestException('Only finalized sale invoices can be credited');
-      if (orig.exchanges?.length)
-        throw new BadRequestException('Invoices that include an old-metal exchange cannot be credited automatically yet. Handle the metal return manually.');
-      if (orig.dairy?.length)
-        throw new BadRequestException('Invoices that used a dairy adjustment cannot be credited automatically yet. Re-credit the dairy scheme with an admin adjustment.');
-      if (orig.gold?.length)
-        throw new BadRequestException('Invoices that used gold entitlement cannot be credited automatically yet. Give the gold back with an admin adjustment on the entitlement.');
-      if (orig.metalAccount?.fineMg)
-        throw new BadRequestException('Invoices that used metal from a customer\'s account cannot be credited automatically yet. Give the metal back with an admin adjustment on the metal account.');
-      if (orig.loyalty?.points)
-        throw new BadRequestException('Invoices that used loyalty points cannot be credited automatically yet. Give the points back with an admin adjustment.');
-      if (orig.advancePaise || orig.duePaise)
-        throw new BadRequestException('Invoices that used a customer advance or left a due cannot be credited automatically yet. Settle the advance/due manually first.');
-      if (await this.model.exists({ creditNoteOf: orig._id }).session(session)) throw new ConflictException('Invoice already credited');
-      if (sum(dto.refunds) !== orig.totals.finalPayable)
-        throw new BadRequestException(`Refunds (${formatINR(sum(dto.refunds))}) must equal the invoice amount (${formatINR(orig.totals.finalPayable)})`);
+  // ---------------- a bill made offline that was held ----------------
+  /**
+   * Finishes it at the amount the customer really paid (owner or admin). It is priced with the rates of the sale's time; what still differs
+   * is put on the bill openly: the customer paid less = more discount, paid more = less discount, then a higher making charge.
+   */
+  async finishAsCharged(id: string, p: { payablePaise: number; payments: FinalizeDto['payments']; allowDue?: boolean; remarks?: string; asOf: Date; offline: FinalizeOpts['offline'] }, user: AuthUser) {
+    const inv = await this.load(id, user);
+    if (inv.status === 'FINAL') return inv;
+    if (inv.status !== 'DRAFT') throw new ConflictException('This bill was cancelled. Make it again by hand.');
+    if (!inv.customerId) throw new BadRequestException('Customer is required before finalizing');
+    let lines: LineDto[] = inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty, ...(l.huids?.length && { huids: l.huids }),
+      ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }) })), discount: number = inv.totals?.discountPaise ?? 0;
+    const price = () => this.build(lines, toExInputs(inv.exchanges), inv.dairy ?? [], inv.advancePaise ?? 0, undefined, String(inv.customerId), inv.taxMode ?? 'GST', p.asOf, discount,
+      { branchId: String(inv.branchId), rateOverrides: inv.rateOverrides ?? {}, overriddenBy: inv.rateOverrideBy ? String(inv.rateOverrideBy) : undefined });
+    let b = await price();
+    const pricedPaise = inv.held?.pricedPaise ?? b.totals.finalPayable;
+    for (let n = 0; n < 6 && b.totals.finalPayable !== p.payablePaise; n++) {
+      const diff = p.payablePaise - (n ? b.totals.exactPayable : b.totals.finalPayable);          // whole rupees first, then to the paisa
+      if (diff < 0) discount += -diff;
+      else if (discount > 0) discount -= Math.min(discount, diff);
+      else lines = this.raiseMaking(lines, b.lines, Math.round((diff * 100) / (100 + b.totals.gstRate)));
+      b = await price();
+    }
+    if (b.totals.finalPayable !== p.payablePaise)
+      throw new BadRequestException(`The bill cannot be brought to ${formatINR(p.payablePaise)}. Open it, correct it and finish it there.`);
+    const { fullPrice: _full, ...built } = b;
+    const upd = await this.model.findOneAndUpdate({ _id: inv._id, status: 'DRAFT' },
+      { $set: { ...built, held: { paidPaise: p.payablePaise, pricedPaise, by: user.id, at: new Date() } } } as any, { new: true });
+    if (!upd) throw new ConflictException('Invoice was modified concurrently');
+    return this.finalize(id, { payments: p.payments, allowDue: p.allowDue, remarks: p.remarks } as FinalizeDto, user,
+      { asOf: p.asOf, finalizedAt: p.asOf, allowNegativeStock: true, offline: p.offline });
+  }
+  /** Adds `paise` (before tax) to the making charge of one line, preferably a single piece, where it divides evenly. */
+  private raiseMaking(lines: LineDto[], priced: any[], paise: number): LineDto[] {
+    const to = priced.reduce((best, l, i) => (l.qty < priced[best].qty || (l.qty === priced[best].qty && l.making > priced[best].making) ? i : best), 0);
+    return lines.map((l, i) => (i === to ? { ...l, makingType: 'FLAT' as const, makingValue: Math.max(0, Math.round((priced[i].making + paise) / priced[i].qty)) } : l));
+  }
+  /** What the review list shows next to a held bill: its state now, and what the server priced. */
+  async heldSummaries(ids: string[]) {
+    const rows = await this.model.find({ _id: { $in: ids.map(i => new Types.ObjectId(i)) } }).select('status number totals.finalPayable lines.name lines.qty').lean();
+    return new Map(rows.map(r => [String(r._id), { status: r.status, number: r.number ?? null, pricedPaise: r.totals?.finalPayable, items: (r.lines ?? []).map((l: any) => ({ name: l.name, qty: l.qty })) }]));
+  }
 
-      const _id = new Types.ObjectId();
-      const number = await this.nextNumber(orig.branchId, orig.taxMode === 'NON_GST' ? 'BOSCN' : 'CN', session);
-      for (const l of orig.lines)
-        await this.inventory.move({ productId: String(l.productId), branchId: String(orig.branchId), type: 'RETURN',
-          qty: l.qty, refType: 'CREDIT_NOTE', refId: String(_id), note: dto.reason, actorId: user.id }, session);
+  // ---------------- returns (credit notes) ----------------
+  /** Until December 2026 a bill could have one credit note only. That rule was an index in the database; it has to go before a second return can be saved. */
+  async onModuleInit() {
+    try {
+      for (const i of await this.model.collection.indexes()) if (i.unique && Object.keys(i.key).join() === 'creditNoteOf') await this.model.collection.dropIndex(i.name!);
+    } catch (e: any) { if (e?.codeName !== 'NamespaceNotFound') this.log.warn(`Could not check the credit note index: ${e?.message}`); }
+  }
 
-      const totals = negate(orig.totals);
-      const payments = dto.refunds.map(r => ({ ...r, amountPaise: -r.amountPaise })); // refunds are negative receipts
-      const finalizedAt = new Date();
-      const hash = computeHash({ number, type: 'CREDIT_NOTE', taxMode: orig.taxMode ?? 'GST', branchId: orig.branchId, customerId: orig.customerId,
-        lines: orig.lines, totals, payments, rates: orig.rates, creditNoteOf: orig._id, finalizedAt });
-      const [cn] = await this.model.create([{
-        _id, branchId: orig.branchId, type: 'CREDIT_NOTE', taxMode: orig.taxMode ?? 'GST', number, status: 'FINAL', locked: true,
-        customerId: orig.customerId, lines: orig.lines, rates: orig.rates, totals, payments, creditNoteOf: orig._id,
-        reason: dto.reason, finalizedAt, finalizedBy: new Types.ObjectId(user.id), contentHash: hash,
-        createdBy: new Types.ObjectId(user.id),
-      } as any], { session });
-      await this.huid.release(String(orig._id), number, user.id, session);
-      await this.diamond.release(String(orig._id), number, user.id, session);
-      if (orig.customerId) await this.loyalty.reverseEarn({ customerId: String(orig.customerId), invoiceId: String(orig._id), creditNoteNumber: number, branchId: String(orig.branchId), actorId: user.id }, session);
-      return cn;
-    });
+  private returnsOf(id: any, session?: ClientSession) { return this.model.find({ creditNoteOf: id, status: 'FINAL' }).sort({ finalizedAt: 1 }).session(session ?? null); }
+
+  /** Prices a return from the bill itself and says what the customer has paid and still owes. */
+  private async workOutReturn(orig: any, picks: ReturnQuoteDto['lines'], session?: ClientSession) {
+    const notes: any[] = await this.returnsOf(orig._id, session);
+    if (!returnableItems(orig, notes).some(i => i.qtyLeft > 0)) throw new ConflictException('Everything on this bill has been returned already');
+    let r;
+    try { r = priceReturn({ lines: orig.lines, totals: orig.totals, loyaltyPoints: orig.loyalty?.points, earnedPoints: orig.loyaltyEarned }, notes, picks); }
+    catch (e: any) { throw new BadRequestException(e.message); }
+    const customerDuePaise = await this.accounts.dueOf(String(orig.customerId), session);
+    const billDuePaise = Math.min(customerDuePaise, Math.max(0, (orig.duePaise ?? 0) - notes.reduce((n, c) => n + (c.settlement?.duePaise ?? 0), 0)));
+    const settledDue = Math.max(0, (orig.duePaise ?? 0) - billDuePaise - notes.reduce((n, c) => n + (c.settlement?.duePaise ?? 0), 0));      // what was left unpaid on the bill and has been paid since
+    const money = { moneyPaise: r.moneyPaise, billDuePaise, customerDuePaise, paidPaise: sum(orig.payments ?? []) + settledDue + notes.reduce((n, c) => n + sum(c.payments ?? []), 0) };     // refunds are negative
+    return { r, notes, money };
+  }
+
+  /** What is on the bill, what came back already and, when something is left, what a return would come to. Nothing is saved. */
+  async returnQuote(id: string, dto: ReturnQuoteDto, user: AuthUser) {
+    const orig = await this.load(id, user);
+    if (orig.type !== 'SALE' || orig.status !== 'FINAL') throw new BadRequestException('Only a finished bill can be returned');
+    const before: any[] = await this.returnsOf(orig._id), items = returnableItems(orig as any, before);
+    const notes = before.map(n => ({ _id: n._id, number: n.number, finalizedAt: n.finalizedAt, valuePaise: n.settlement ? n.settlement.refundPaise + n.settlement.advancePaise + n.settlement.duePaise + n.settlement.pointsValuePaise : Math.abs(n.totals.finalPayable) }));
+    if (!items.some(i => i.qtyLeft > 0)) return { items, notes, quote: null };
+    const { r, money } = await this.workOutReturn(orig, dto.lines);
+    return { items, notes, quote: { lines: r.lines.map(l => ({ productId: String(l.productId), name: l.name, sku: l.sku, qty: l.qty, huids: l.huids, amountPaise: l.metalValue + (l.stoneValue ?? 0) + l.making })),
+      taxablePaise: r.totals.taxable, gstPaise: r.totals.gst, discountPaise: r.totals.discountAppliedPaise, valuePaise: r.valuePaise, pointsBack: r.pointsBack, pointsValuePaise: r.pointsValuePaise, ...money, suggested: suggestSettlement(money) } };
+  }
+
+  /**
+   * Takes items of a finished bill back: all of them, or some. In one transaction the pieces (with HUID and stones) go back into stock, a numbered
+   * credit note is issued, points are put right, and the value is paid out, kept as advance or taken off the due. Old metal stays with the shop.
+   */
+  async creditNote(id: string, dto: CreditNoteDto, user: AuthUser) {
+    try { return await saveOnce(this.conn, `credit-note:${id}`, dto, session => this.takeBack(id, dto, user, session)); }
+    catch (e: any) { if (e?.code === 11000) throw new ConflictException('Another return of this bill was saved at the same moment. Open the bill again.'); throw e; }
+  }
+
+  private async takeBack(id: string, dto: CreditNoteDto, user: AuthUser, session: ClientSession) {
+    const orig = await this.load(id, user, session);
+    if (orig.type !== 'SALE' || orig.status !== 'FINAL') throw new BadRequestException('Only finalized sale invoices can be credited');
+    const { r, notes, money } = await this.workOutReturn(orig, dto.lines, session);
+    const settlement = { refundPaise: sum(dto.refunds), advancePaise: dto.advancePaise ?? 0, duePaise: dto.duePaise ?? 0 };
+    const problem = settlementProblem(money, settlement, formatINR);
+    if (problem) throw new BadRequestException(problem);
+
+    const _id = new Types.ObjectId(), finalizedAt = new Date(), branchId = String(orig.branchId), customerId = String(orig.customerId);
+    const number = await this.nextNumber(orig.branchId, orig.taxMode === 'NON_GST' ? 'BOSCN' : 'CN', session, finalizedAt);
+    for (const l of r.lines)
+      await this.inventory.move({ productId: String(l.productId), branchId, type: 'RETURN', qty: l.qty, refType: 'CREDIT_NOTE', refId: String(_id), note: dto.reason, actorId: user.id }, session);
+
+    const totals = negate(r.totals);
+    const payments = dto.refunds.map(p => ({ ...p, amountPaise: -p.amountPaise })); // refunds are negative receipts
+    const doc = { _id, branchId: orig.branchId, type: 'CREDIT_NOTE', taxMode: orig.taxMode ?? 'GST', number, status: 'FINAL', locked: true, customerId: orig.customerId, lines: r.lines, rates: orig.rates, totals, payments,
+      creditNoteOf: orig._id, returnNo: notes.length + 1, settlement: { ...settlement, points: r.pointsBack, pointsValuePaise: r.pointsValuePaise }, reason: dto.reason, finalizedAt, finalizedBy: new Types.ObjectId(user.id), createdBy: new Types.ObjectId(user.id) };
+    const [cn] = await this.model.create([{ ...doc, contentHash: computeHash(doc) } as any], { session });
+
+    await this.huid.release(String(orig._id), number, user.id, session, r.last ? undefined : r.lines.flatMap(l => l.huids ?? []));
+    await this.diamond.release(String(orig._id), number, user.id, session, r.lines.map(l => String(l.productId)));
+    const ref = { invoiceId: String(_id), invoiceNumber: number, branchId, userId: user.id };
+    if (settlement.duePaise) await this.accounts.returnToDue(customerId, settlement.duePaise, ref, session);
+    if (settlement.advancePaise) await this.accounts.returnToAdvance(customerId, settlement.advancePaise, ref, session);
+    if (r.pointsBack) await this.loyalty.giveBack({ customerId, points: r.pointsBack, valuePaise: r.pointsValuePaise, invoiceId: String(orig._id), creditNoteNumber: number, branchId, actorId: user.id }, session);
+    if (r.earnedBack) await this.loyalty.reverseEarn({ customerId, points: r.earnedBack, invoiceId: String(orig._id), creditNoteNumber: number, branchId, actorId: user.id }, session);
+    return cn;
   }
 
   // ---------------- reads ----------------
@@ -524,10 +614,13 @@ export class PosService {
     if (q.status) f.status = q.status;
     if (q.type) f.type = q.type;
     if (q.taxMode) f.taxMode = q.taxMode;
-    if (q.q) f.number = new RegExp(q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    if (q.q) {                                                     // bill number, provisional number, customer name or mobile
+      const rx = new RegExp(q.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), who = await this.customers.idsMatching(q.q.trim());
+      f.$or = [{ number: rx }, { provisionalNo: rx }, ...(who.length ? [{ customerId: { $in: who } }] : [])];
+    }
     if (q.from || q.to) f.createdAt = { ...(q.from && { $gte: q.from }), ...(q.to && { $lte: q.to }) };
     const [items, total] = await Promise.all([
-      this.model.find(f).select('number status type taxMode branchId customerId totals.finalPayable finalizedAt createdAt')
+      this.model.find(f).select('number status type taxMode branchId customerId totals.finalPayable settlement duePaise finalizedAt createdAt')
         .sort({ createdAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit).lean(),
       this.model.countDocuments(f),
     ]);
@@ -537,7 +630,7 @@ export class PosService {
 
   /**
    * The ONLY shape that may leave the building (PDF, share, print). Old metal appears as an amount and,
-   * only if the branch allows, the total fine weight (jama) Ã¢â‚¬â€ never gross/less/net weight, purity or rate.
+   * only if the branch allows, the total fine weight (jama) — never gross/less/net weight, purity or rate.
    */
 
   /**
@@ -582,8 +675,10 @@ export class PosService {
         .filter(e => e.metal === metal)
         .reduce((s, e) => s + e.fineMg, 0);
 
+    const back = inv.type === 'CREDIT_NOTE' ? inv.settlement : undefined;      // a credit note shows the goods with tax and how their value was given back
+    const value = back && back.refundPaise + back.advancePaise + back.duePaise + back.pointsValuePaise;
     const customerInvoice = toCustomerInvoice(
-      { ...inv.totals, exchangeDetail: [] },
+      { ...inv.totals, ...(back && { goldExchange: 0, silverExchange: 0, dairy: 0, gold: 0, metalAccount: 0, loyalty: 0, roundOff: -(value! + inv.totals.grossTotal), finalPayable: -value! }), exchangeDetail: [] },
       lines,
       { customer: customer?.name ?? '', remarks: inv.remarks },
       {
@@ -593,7 +688,7 @@ export class PosService {
         metalAccount: inv.metalAccount && { fineMg: inv.metalAccount.fineMg },
         goldFineMg: fine('GOLD'),
         silverFineMg: fine('SILVER'),
-        settlement: inv.status === 'FINAL'
+        settlement: inv.status === 'FINAL' && !back
           ? {
               advance: inv.advancePaise ?? 0,
               received: sum(inv.payments),
@@ -615,6 +710,7 @@ export class PosService {
           againstInvoice: against,
         }),
       },
+      ...(back && { returnSettlement: { ...back } }),
       branch: {
         name: branch.name,
         address: branch.address,
@@ -630,16 +726,18 @@ export class PosService {
             name: customer.name,
             mobile: customer.mobile,
             address: customer.address,
+            ...(customer.pan && { pan: customer.pan }),
+            ...(customer.gstin && { gstin: customer.gstin }),
           }
         : null,
     };
   }
 
   /** A4 PDF built from the customer-safe view only. FINAL invoices are integrity-checked against their stored hash first. */
-  async pdfFor(id: string, user: AuthUser, size?: 'A4' | 'A5') {
+  async pdfFor(id: string, user: AuthUser, size?: Paper) {
     const inv = await this.load(id, user);
     if (inv.status === 'FINAL' && inv.contentHash && computeHash(inv.toObject()) !== inv.contentHash)
-      throw new ConflictException('Invoice integrity check failed Ã¢â‚¬â€ the stored invoice was altered. Contact the administrator.');
+      throw new ConflictException('Invoice integrity check failed — the stored invoice was altered. Contact the administrator.');
     const view = await this.customerView(id, user);
     const template = await this.templates.forBranch(String(inv.branchId));          // the owner's invoice template for this branch
     const buffer = await this.pdf.render(this.pdf.invoiceDoc(view, inv.status === 'DRAFT', size ?? view.branch.invoicePaper, template));

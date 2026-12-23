@@ -3,7 +3,7 @@ import { AuthUser } from '@ajay/shared';
 import { CurrentUser, RequirePermission, SkipAudit } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
 import {
-  CancelDto, CreateDraftDto, CreditNoteDto, FinalizeDto, InvoiceQueryDto, QuoteDto, SearchQueryDto, UpdateDraftDto,
+  CancelDto, CreateDraftDto, CreditNoteDto, FinalizeDto, InvoiceQueryDto, QuoteDto, ReturnQuoteDto, SearchQueryDto, UpdateDraftDto,
 } from './dto/pos.dto';
 import { PdfQueryDto } from '../print/dto/print.dto';
 import { pdfFile } from '../print/pdf-response';
@@ -41,6 +41,10 @@ export class PosController {
 
   @Post('invoices/:id/cancel') @HttpCode(200) @RequirePermission('invoice.create')
   cancel(@Id() id: string, @Body() dto: CancelDto, @CurrentUser() u: AuthUser) { return this.svc.cancelDraft(id, dto, u); }
+
+  /** What can still be returned of this bill, and what the chosen items come to. Saves nothing. */
+  @Post('invoices/:id/return-quote') @HttpCode(200) @SkipAudit() @RequirePermission('invoice.void')
+  returnQuote(@Id() id: string, @Body() dto: ReturnQuoteDto, @CurrentUser() u: AuthUser) { return this.svc.returnQuote(id, dto, u); }
 
   @Post('invoices/:id/credit-note') @RequirePermission('invoice.void')
   creditNote(@Id() id: string, @Body() dto: CreditNoteDto, @CurrentUser() u: AuthUser) { return this.svc.creditNote(id, dto, u); }

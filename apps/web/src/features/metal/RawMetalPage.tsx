@@ -1,5 +1,5 @@
 import { hasPermission } from '@ajay/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -8,7 +8,9 @@ import { useBranches } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { mgOf } from '@/features/suppliers/bits';
+import { useSaveOnce } from '@/offline/saveOnce';
 
 const TYPE: Record<string, string> = { EXCHANGE_IN: 'Old metal taken at billing', MELT_OUT: 'Sent out / melted', ADJUST: 'Adjustment' };
 
@@ -48,7 +50,8 @@ const Weights = ({ net, setNet, fine, setFine }: { net: string; setNet: (v: stri
 
 function Adjust({ branches, onClose, onDone }: { branches: any[]; onClose: () => void; onDone: () => void }) {
   const [branchId, setBranch] = useState(branches[0]?._id ?? ''), [metal, setMetal] = useState('GOLD'), [dir, setDir] = useState<1 | -1>(1), [net, setNet] = useState(''), [fine, setFine] = useState(''), [note, setNote] = useState('');
-  const m = useMutation({ mutationFn: () => api('/raw-inventory/adjust', { body: { branchId, metal, type: 'ADJUST', netMg: dir * mgOf(net), fineMg: dir * mgOf(fine), note } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/raw-inventory/adjust', body: () => ({ branchId, metal, type: 'ADJUST', netMg: dir * mgOf(net), fineMg: dir * mgOf(fine), note }), text: () => `Raw ${metal.toLowerCase()} ${dir > 0 ? 'raised' : 'lowered'} by ${grams(mgOf(net))}: ${note}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Correct raw metal stock" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Correct raw metal stock" onClose={onClose}>
       <div className="grid grid-cols-3 gap-3"><Field label="Branch"><select className={inputCls} value={branchId} onChange={e => setBranch(e.target.value)}>{branches.map(b => <option key={b._id} value={b._id}>{b.name}</option>)}</select></Field>
@@ -62,7 +65,8 @@ function Adjust({ branches, onClose, onDone }: { branches: any[]; onClose: () =>
 
 function Transfer({ branches, onClose, onDone }: { branches: any[]; onClose: () => void; onDone: () => void }) {
   const [from, setFrom] = useState(branches[0]?._id ?? ''), [to, setTo] = useState(''), [metal, setMetal] = useState('GOLD'), [net, setNet] = useState(''), [fine, setFine] = useState(''), [note, setNote] = useState('');
-  const m = useMutation({ mutationFn: () => api('/raw-transfers', { body: { fromBranchId: from, toBranchId: to, metal, netMg: mgOf(net), fineMg: mgOf(fine), ...(note && { note }) } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/raw-transfers', body: () => ({ fromBranchId: from, toBranchId: to, metal, netMg: mgOf(net), fineMg: mgOf(fine), ...(note && { note }) }), text: () => `Raw ${metal.toLowerCase()} sent to ${branches.find(b => b._id === to)?.name}: ${grams(mgOf(net))}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Send raw metal to another branch" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Send raw metal to another branch" onClose={onClose}>
       <div className="grid grid-cols-2 gap-3"><Field label="From"><select className={inputCls} value={from} onChange={e => setFrom(e.target.value)}>{branches.map(b => <option key={b._id} value={b._id}>{b.name}</option>)}</select></Field>

@@ -38,16 +38,63 @@ export class HuidService {
       const p = await this.products.findById(dto.productId).session(session).lean();
       if (!p) throw new NotFoundException('Product not found');
       if (p.metal === 'DIAMOND') throw new BadRequestException('HUID applies to gold and silver items');
-      const have = await this.model.find({ huid: { $in: list } }).session(session).select('huid').lean();
-      if (have.length) throw new ConflictException(`Already registered: ${have.map(h => h.huid).join(', ')}`);
+      // a HUID of this item that is still recorded at another branch: the piece is here now, so its HUID comes here too
+      const have = await this.model.find({ huid: { $in: list } }).session(session).lean();
+      const elsewhere = have.filter(h => String(h.productId) === String(p._id) && h.status === 'IN_STOCK' && String(h.branchId) !== dto.branchId);
+      const taken = have.filter(h => !elsewhere.includes(h));
+      if (taken.length) throw new ConflictException(`Already registered: ${taken.map(h => h.huid).join(', ')}`);
+      if (elsewhere.length) await this.takeOver(p, elsewhere, dto.branchId, user, session);
+      const fresh = list.filter(h => !elsewhere.some(e => e.huid === h));
+      if (!fresh.length) return elsewhere;
       // never more HUIDs than pieces held: otherwise a HUID could be sold for a piece that does not exist
       const held = (await this.stock.aggregate([{ $match: { productId: p._id, qty: { $gt: 0 } } }, { $group: { _id: null, qty: { $sum: '$qty' } } }]).session(session))[0]?.qty ?? 0;
       const inStock = await this.model.countDocuments({ productId: p._id, status: 'IN_STOCK' }).session(session);
-      if (inStock + list.length > held) throw new BadRequestException(`${p.sku}: ${held} piece(s) in stock, ${inStock} already have a HUID — cannot add ${list.length} more`);
+      if (inStock + fresh.length > held) throw new BadRequestException(`${p.sku}: ${held} piece(s) in stock, ${inStock} already have a HUID — cannot add ${fresh.length} more`);
       const now = new Date();
-      const docs = await this.model.create(list.map(h => ({ huid: h, productId: p._id, branchId: oid(dto.branchId), status: 'IN_STOCK', createdBy: oid(user.id), events: [{ type: 'REGISTERED', at: now, by: user.id }] })), { session, ordered: true });
+      const docs = await this.model.create(fresh.map(h => ({ huid: h, productId: p._id, branchId: oid(dto.branchId), status: 'IN_STOCK', createdBy: oid(user.id), events: [{ type: 'REGISTERED', at: now, by: user.id }] })), { session, ordered: true });
       return docs;
     });
+  }
+
+  /** Pieces that reached this branch before HUIDs moved with transfers: only as many as this branch holds without a HUID. */
+  private async takeOver(p: any, rows: any[], branchId: string, user: AuthUser, session: ClientSession) {
+    const held = (await this.stock.findOne({ productId: p._id, branchId: oid(branchId) }).session(session).lean())?.qty ?? 0;
+    const here = await this.model.countDocuments({ productId: p._id, branchId: oid(branchId), status: 'IN_STOCK' }).session(session);
+    if (here + rows.length > held)
+      throw new BadRequestException(`${rows.map(r => r.huid).join(', ')}: recorded at another branch, and this branch has ${held} piece(s) of ${p.sku} with ${here} HUID(s). Transfer the piece here first.`);
+    for (const r of rows)
+      await this.model.updateOne({ _id: r._id }, { $set: { branchId: oid(branchId) }, $push: { events: { type: 'MOVED_HERE', at: new Date(), by: user.id } } }, { session });
+  }
+
+  // ---------- used by branch transfers ----------
+  /**
+   * Which HUIDs go with the pieces that are being sent. Nothing has to be chosen when all pieces go, or when none here has a HUID.
+   * `onHand` is the stock at the sending branch before they leave.
+   */
+  async forTransfer(i: { productId: any; sku: string; qty: number; huidRequired?: boolean }, fromBranchId: any, onHand: number, chosen: string[] | undefined, session: ClientSession): Promise<string[]> {
+    const here = (await this.model.find({ productId: oid(i.productId), branchId: oid(fromBranchId), status: 'IN_STOCK' }).session(session).lean()).map(h => h.huid);
+    const mustGo = Math.min(i.qty, Math.max(0, here.length - Math.max(0, onHand - i.qty)));     // more HUIDs than pieces cannot stay behind
+    if (!chosen) {
+      if (mustGo === here.length) return here;
+      throw new BadRequestException(`${i.sku}: choose which HUIDs go with the ${i.qty} piece(s) being sent`);
+    }
+    const list = chosen.map(normHuid), least = i.huidRequired ? Math.min(i.qty, here.length) : mustGo;
+    if (new Set(list).size !== list.length) throw new BadRequestException(`${i.sku}: the same HUID is chosen twice`);
+    const wrong = list.filter(h => !here.includes(h));
+    if (wrong.length) throw new BadRequestException(`${i.sku}: ${wrong.join(', ')} is not in stock at the sending branch`);
+    if (list.length > i.qty) throw new BadRequestException(`${i.sku}: more HUIDs than pieces`);
+    if (list.length < least) throw new BadRequestException(`${i.sku}: choose at least ${least} HUID(s) for the ${i.qty} piece(s) being sent`);
+    return list;
+  }
+  async send(huids: string[], transferNo: string, userId: string, session: ClientSession) {
+    for (const h of huids) {
+      const r = await this.model.findOneAndUpdate({ huid: h, status: 'IN_STOCK' }, { $set: { status: 'IN_TRANSIT' }, $push: { events: { type: 'SENT', at: new Date(), ref: transferNo, by: userId } } }, { new: true, session });
+      if (!r) throw new ConflictException(`HUID ${h} was already sold or is no longer available`);
+    }
+  }
+  async arrive(huids: string[], toBranchId: any, transferNo: string, userId: string, session: ClientSession) {
+    for (const h of huids)
+      await this.model.findOneAndUpdate({ huid: h, status: 'IN_TRANSIT' }, { $set: { status: 'IN_STOCK', branchId: oid(toBranchId) }, $push: { events: { type: 'RECEIVED', at: new Date(), ref: transferNo, by: userId } } }, { new: true, session });
   }
 
   async list(q: HuidListQueryDto, user: AuthUser) {
@@ -91,25 +138,25 @@ export class HuidService {
         const x = found.find(f => f.huid === h);
         if (!x) throw new BadRequestException(`HUID ${h} is not registered`);
         if (String(x.productId) !== String(l.productId)) throw new BadRequestException(`HUID ${h} belongs to a different item than ${l.sku}`);
-        if (x.status !== 'IN_STOCK') throw new BadRequestException(`HUID ${h} is ${x.status === 'SOLD' ? `already sold${x.invoiceNumber ? ` (${x.invoiceNumber})` : ''}` : 'not available'}`);
+        if (x.status !== 'IN_STOCK') throw new BadRequestException(`HUID ${h} is ${x.status === 'SOLD' ? `already sold${x.invoiceNumber ? ` (${x.invoiceNumber})` : ''}` : x.status === 'IN_TRANSIT' ? 'on its way to another branch and not received yet' : 'not available'}`);
       }
     }
   }
 
   /** Inside the finalize transaction: every HUID goes IN_STOCK → SOLD exactly once. */
-  async markSold(lines: BillLine[], ctx: { invoiceId: string; invoiceNumber: string; userId: string }, session: ClientSession) {
+  async markSold(lines: BillLine[], ctx: { invoiceId: string; invoiceNumber: string; userId: string; branchId?: string }, session: ClientSession) {
     const now = new Date();
     for (const h of lines.flatMap(l => (l.huids ?? []).map(normHuid))) {
-      const upd = await this.model.findOneAndUpdate({ huid: h, status: 'IN_STOCK' }, { $set: { status: 'SOLD', invoiceId: oid(ctx.invoiceId), invoiceNumber: ctx.invoiceNumber, soldAt: now },
+      const upd = await this.model.findOneAndUpdate({ huid: h, status: 'IN_STOCK' }, { $set: { status: 'SOLD', invoiceId: oid(ctx.invoiceId), invoiceNumber: ctx.invoiceNumber, soldAt: now, ...(ctx.branchId && { branchId: oid(ctx.branchId) }) },
         $push: { events: { type: 'SOLD', at: now, ref: ctx.invoiceNumber, by: ctx.userId } } }, { new: true, session });
       if (!upd) throw new ConflictException(`HUID ${h} was already sold or is no longer available`);
     }
   }
 
-  /** A credit note brings the pieces back: their HUIDs return to stock. */
-  async release(invoiceId: string, creditNoteNumber: string, userId: string, session: ClientSession) {
+  /** A credit note brings pieces back: their HUIDs return to stock. `huids` = only these, when a part of the bill came back. */
+  async release(invoiceId: string, creditNoteNumber: string, userId: string, session: ClientSession, huids?: string[]) {
     const now = new Date();
-    for (const h of await this.model.find({ invoiceId: oid(invoiceId), status: 'SOLD' }).session(session))
+    for (const h of await this.model.find({ invoiceId: oid(invoiceId), status: 'SOLD', ...(huids && { huid: { $in: huids.map(normHuid) } }) }).session(session))
       await this.model.updateOne({ _id: h._id }, { $set: { status: 'IN_STOCK' }, $unset: { invoiceId: 1, invoiceNumber: 1, soldAt: 1 }, $push: { events: { type: 'RETURNED', at: now, ref: creditNoteNumber, by: userId } } }, { session });
   }
 }

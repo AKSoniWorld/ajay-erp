@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
+import { once, saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { Category } from '../catalog/category.schema';
 import { Product } from '../catalog/product.schema';
@@ -54,13 +55,8 @@ export class BulkService {
   /** Manual entry from the Stock page (own transaction). */
   async create(dto: CreateBulkDto, user: AuthUser) {
     this.assertBranch(user, dto.branchId);
-    if (dto.requestId) { const seen = await this.lots.findOne({ requestId: dto.requestId }); if (seen) return this.view(seen); }
-    try {
-      return await this.conn.transaction(async session => this.view(await this.createLot({ ...dto }, user, session, { kind: 'MANUAL' }, dto.note, dto.requestId)));
-    } catch (e: any) {
-      if (e?.code === 11000 && dto.requestId) { const x = await this.lots.findOne({ requestId: dto.requestId }); if (x) return this.view(x); }
-      throw e;
-    }
+    const seen = async (requestId: string) => { const l: any = await this.lots.findOne({ requestId }); return l && { ...this.view(l), savedEarlierAt: l.createdAt }; };
+    return once<any>(dto.requestId, seen, () => this.conn.transaction(async session => this.view(await this.createLot({ ...dto }, user, session, { kind: 'MANUAL' }, dto.note, dto.requestId))));
   }
 
   /** Creates the lot + its OPENING history row inside the caller's transaction (also used by supplier purchases). */
@@ -199,7 +195,7 @@ export class BulkService {
 
   /** Admin correction of what is left in a lot (e.g. the entered weight was wrong). Cannot go below zero. */
   adjust(lotId: string, dto: AdjustBulkDto, user: AuthUser) {
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `bulk-adjust:${lotId}`, dto, async session => {
       const lot = await this.lots.findById(lotId).session(session);
       if (!lot) throw new NotFoundException('Combined stock not found');
       if (lot.status === 'VOID') throw new BadRequestException('This combined stock is void');

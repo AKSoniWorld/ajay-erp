@@ -1,6 +1,6 @@
 import { PartialType } from '@nestjs/mapped-types';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsString, Matches, Max, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
 
 export class CreateCategoryDto {
@@ -31,9 +31,19 @@ export class CreateProductDto {
   @IsOptional() @IsInt() @Min(0) makingValue: number;
   @IsOptional() @IsInt() @Min(0) stoneValuePaise?: number;
   @IsOptional() @Matches(/^\d{4,8}$/) hsn?: string;
+  @IsOptional() @IsString() @MaxLength(1000) description?: string;
+}
+/** From the product form. */
+export class NewProductDto extends CreateProductDto {
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class UpdateProductDto extends PartialType(CreateProductDto) {
   @IsOptional() @IsBoolean() active?: boolean;
+}
+
+export class ProductImagesDto {
+  @IsArray() @ArrayMaxSize(8) @Matches(/^\/api\/v1\/uploads\/[\w.-]+$/, { each: true, message: 'Unknown photo address' }) images: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(8) @Matches(/^\/api\/v1\/uploads\/[\w.-]+$/, { each: true, message: 'Unknown photo address' }) remove?: string[];
 }
 
 export class ProductQueryDto extends PageQueryDto {

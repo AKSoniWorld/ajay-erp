@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import { AuthUser } from '@ajay/shared';
 import { CurrentUser, RequirePermission, Roles } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
@@ -20,6 +20,14 @@ export class RatesController {
     req.auditBefore = await this.svc.latestGlobal(dto.metal, dto.kind, dto.karat); // previous rate goes into the audit trail
     return this.svc.set(dto, u.id);
   }
+
+  /** Admin: head office's rates have not changed since they were last set. */
+  @Post('same-today') @HttpCode(200) @RequirePermission('rate.set')
+  sameToday(@CurrentUser() u: AuthUser) { return this.svc.sameToday(null, u.id); }
+
+  /** Branch owner / admin: the branch's own rates have not changed (BranchScopeGuard keeps an owner to their own branches). */
+  @Post('branch/:branchId/same-today') @HttpCode(200) @RequirePermission('rate.branch.set')
+  branchSameToday(@Param('branchId', ParseObjectIdPipe) branchId: string, @CurrentUser() u: AuthUser) { return this.svc.sameToday(branchId, u.id); }
 
   /** Branch owner / admin: this branch's own selling rate (BranchScopeGuard keeps an owner to their own branches). */
   @Post('branch/:branchId') @RequirePermission('rate.branch.set')

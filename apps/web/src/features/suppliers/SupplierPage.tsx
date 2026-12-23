@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -8,8 +8,11 @@ import { useActiveBranch } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { Money } from '@/components/ui/Money';
+import { PayModeOptions } from '@/components/ui/PayMode';
 import { num } from '@/features/pos/types';
+import { useSaveOnce } from '@/offline/saveOnce';
 import { KIND, Owed, mgOf } from './bits';
 import { NewPurchase, PurchaseDialog } from './PurchaseDialogs';
 import { SupplierForm } from './SuppliersPage';
@@ -102,15 +105,16 @@ const rateOf = (m: 'GOLD' | 'SILVER', r: Rates) => (m === 'GOLD' ? r.GOLD_24K : 
 function PayDialog({ id, rates, onClose, onDone }: { id: string; rates: Rates; onClose: () => void; onDone: () => void }) {
   const branch = useActiveBranch(), [amount, setAmount] = useState(''), [mode, setMode] = useState('CASH'), [ref, setRef] = useState(''), [note, setNote] = useState(''), [settles, setSettles] = useState<Acct>('CASH');
   const paise = rupeesToPaise(num(amount)), rate = settles === 'CASH' ? null : rateOf(settles, rates), fine = rate ? Math.round((paise * 1000) / rate) : 0;
-  const m = useMutation({ mutationFn: () => api<any>(`/suppliers/${id}/payments`, { body: { branchId: branch!._id, amountPaise: paise, mode, settles, ...(ref && { ref }), ...(note && { note }) } }) });
+  const m = useSaveOnce({ path: `/suppliers/${id}/payments`, body: () => ({ branchId: branch!._id, amountPaise: paise, mode, settles, ...(ref && { ref }), ...(note && { note }) }), text: () => `Paid to a supplier: ${formatINR(paise)} (${mode})` });
   if (m.data) return <Modal title="Payment saved" onClose={onDone}><p className="text-sm">Voucher <b>{m.data.voucherNo}</b>{m.data.fineMg ? ` — settles ${grams(m.data.fineMg)} fine at ${formatINR(m.data.rateGramPaise, { decimals: false })}/g` : ''}.</p><Button variant="primary" onClick={onDone}>Done</Button></Modal>;
+  if (m.unsure) return <UnsureWindow title="Pay the supplier" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Pay the supplier" onClose={onClose}>
       <Field label="This payment settles"><select className={inputCls} value={settles} onChange={e => setSettles(e.target.value as Acct)}><option value="CASH">Cash we owe</option><option value="GOLD">Fine gold we owe (at today’s 24K market rate)</option><option value="SILVER">Fine silver we owe (at today’s market rate)</option></select></Field>
       <Field label="Amount (₹)"><Input autoFocus inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></Field>
       {settles !== 'CASH' && <p className="text-sm text-muted">{rate ? <>At {formatINR(rate, { decimals: false })}/g this clears <b>{grams(fine)}</b> of fine {settles === 'GOLD' ? 'gold' : 'silver'}.</> : <span className="text-danger">The market rate for this metal is not set yet. The admin sets it on the Rates page.</span>}</p>}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Paid by"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="CARD">Card</option><option value="BANK">Bank</option></select></Field>
+        <Field label="Paid by"><select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><PayModeOptions /></select></Field>
         <Field label="Reference"><Input value={ref} onChange={e => setRef(e.target.value)} /></Field></div>
       <Field label="Note"><Input value={note} onChange={e => setNote(e.target.value)} /></Field>
       {m.error && <p className="text-sm text-danger" role="alert">{(m.error as Error).message}</p>}
@@ -123,8 +127,10 @@ function MetalDialog({ id, onClose, onDone }: { id: string; onClose: () => void;
   const branch = useActiveBranch(), [metal, setMetal] = useState<'GOLD' | 'SILVER'>('GOLD'), [by, setBy] = useState<'fine' | 'net'>('fine');
   const [fine, setFine] = useState(''), [net, setNet] = useState(''), [purity, setPurity] = useState('91.6'), [raw, setRaw] = useState(true), [ref, setRef] = useState('');
   const fineMg = by === 'fine' ? mgOf(fine) : Math.round((mgOf(net) * num(purity)) / 100);
-  const m = useMutation({ mutationFn: () => api<any>(`/suppliers/${id}/metal-payments`, { body: { branchId: branch!._id, metal, ...(by === 'fine' ? { fineMg: mgOf(fine) } : { netMg: mgOf(net), purityPct: num(purity) }), fromRawInventory: raw, ...(ref && { ref }) } }) });
-  if (m.data) return <Modal title="Metal given" onClose={onDone}><p className="text-sm">Voucher <b>{m.data.voucherNo}</b> — {grams(m.data.fineMg)} fine {metal === 'GOLD' ? 'gold' : 'silver'} credited.</p><Button variant="primary" onClick={onDone}>Done</Button></Modal>;
+  const m = useSaveOnce({ path: `/suppliers/${id}/metal-payments`, body: () => ({ branchId: branch!._id, metal, ...(by === 'fine' ? { fineMg: mgOf(fine) } : { netMg: mgOf(net), purityPct: num(purity) }), fromRawInventory: raw, ...(ref && { ref }) }),
+    text: () => `Metal given to a supplier: ${grams(fineMg)} fine ${metal.toLowerCase()}` });
+  if (m.data) return <Modal title="Metal given" onClose={onDone}><p className="text-sm">Voucher <b>{m.data.voucherNo}</b> — {grams(m.data.fineMg)} fine credited.</p><Button variant="primary" onClick={onDone}>Done</Button></Modal>;
+  if (m.unsure) return <UnsureWindow title="Give metal to the supplier" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Give metal to the supplier" onClose={onClose}>
       <Field label="Metal"><select className={inputCls} value={metal} onChange={e => { setMetal(e.target.value as 'GOLD' | 'SILVER'); setPurity(e.target.value === 'GOLD' ? '91.6' : '92.5'); }}><option value="GOLD">Gold</option><option value="SILVER">Silver</option></select></Field>
@@ -144,7 +150,9 @@ function ConvertDialog({ id, rates, onClose, onDone }: { id: string; rates: Rate
   const [dir, setDir] = useState<'CASH_TO_FINE' | 'FINE_TO_CASH'>('CASH_TO_FINE'), [metal, setMetal] = useState<'GOLD' | 'SILVER'>('GOLD'), [value, setValue] = useState('');
   const rate = rateOf(metal, rates), paise = rupeesToPaise(num(value)), fineMg = mgOf(value);
   const preview = rate ? (dir === 'CASH_TO_FINE' ? `≈ ${grams(Math.round((paise * 1000) / rate))} fine` : `≈ ${formatINR(Math.round((fineMg * rate) / 1000))}`) : '';
-  const m = useMutation({ mutationFn: () => api<any>(`/suppliers/${id}/convert`, { body: { direction: dir, metal, ...(dir === 'CASH_TO_FINE' ? { amountPaise: paise } : { fineMg }) } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: `/suppliers/${id}/convert`, body: () => ({ direction: dir, metal, ...(dir === 'CASH_TO_FINE' ? { amountPaise: paise } : { fineMg }) }),
+    text: () => `Rate cut with a supplier: ${dir === 'CASH_TO_FINE' ? `${formatINR(paise)} into fine ${metal.toLowerCase()}` : `${grams(fineMg)} fine ${metal.toLowerCase()} into cash`}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Rate cut" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Rate cut" onClose={onClose}>
       <p className="text-sm text-muted">Fix today’s market rate on part of the account: cash owed becomes fine weight owed, or the other way round.</p>
@@ -159,7 +167,8 @@ function ConvertDialog({ id, rates, onClose, onDone }: { id: string; rates: Rate
 
 function AdjustDialog({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: () => void }) {
   const [type, setType] = useState('INCREASE'), [amount, setAmount] = useState(''), [reason, setReason] = useState('');
-  const m = useMutation({ mutationFn: () => api(`/suppliers/${id}/adjustments`, { body: { type, amountPaise: rupeesToPaise(num(amount)), reason } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: `/suppliers/${id}/adjustments`, body: () => ({ type, amountPaise: rupeesToPaise(num(amount)), reason }), text: () => `Supplier balance ${type === 'INCREASE' ? 'raised' : 'lowered'} by ${formatINR(rupeesToPaise(num(amount)))}: ${reason}`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Correct the cash balance" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Correct the cash balance" onClose={onClose}>
       <Field label="Change"><select className={inputCls} value={type} onChange={e => setType(e.target.value)}><option value="INCREASE">We owe more</option><option value="DECREASE">We owe less</option></select></Field>

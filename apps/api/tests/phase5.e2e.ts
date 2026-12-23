@@ -146,10 +146,10 @@ describe('Phase 5 – dairy adjustment on a bill', () => {
     expect(r.body).toMatchObject({ dairyAdjustment: 1_000_000, netPayable: BILL - 1_000_000 });
     expect(JSON.stringify(r.body)).not.toMatch(/schemeId|schemeNo|ledger|monthly|bonus|-DY-/i);
   });
-  it('invoices that used dairy cannot be auto-credited', async () => {
+  it('a return of a bill that used dairy savings must give back their value too', async () => {
     const r = await http().post(`/api/v1/pos/invoices/${invA}/credit-note`).set(auth(owner))
       .send({ reason: 'return', refunds: [{ mode: 'UPI', amountPaise: BILL - 1_000_000 }] }).expect(400);
-    expect(r.body.message).toMatch(/dairy/);
+    expect(r.body.message).toMatch(/They must be/);
   });
   it('two bills racing for the same balance: exactly one wins, nothing goes negative, loser rolls back fully', async () => {
     const stockBefore = await stockQty();

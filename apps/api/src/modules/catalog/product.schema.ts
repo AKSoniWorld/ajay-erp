@@ -20,6 +20,7 @@ export class Product {
   @Prop({ default: '7113' }) hsn: string;
   @Prop({ default: false }) huidRequired: boolean;   // hallmarked item: billing needs one HUID per piece
   @Prop({ type: [String], default: [] }) images: string[];
+  @Prop({ trim: true }) description?: string;       // shown in the phone app
   @Prop({ required: true }) qrPayload: string;      // "AJ:<SKU>"
   @Prop({ default: true }) active: boolean;
   @Prop({ type: Types.ObjectId }) createdBy?: Types.ObjectId;

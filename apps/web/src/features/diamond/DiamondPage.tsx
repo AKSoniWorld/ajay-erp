@@ -7,8 +7,10 @@ import { useActiveBranch } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { num } from '@/features/pos/types';
 import { mgOf } from '@/features/suppliers/bits';
+import { useSaveOnce } from '@/offline/saveOnce';
 
 const SHAPES = ['ROUND', 'PRINCESS', 'OVAL', 'PEAR', 'MARQUISE', 'EMERALD', 'CUSHION', 'HEART', 'RADIANT', 'OTHER'];
 const COLOURS = ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N-Z', 'FANCY'], CLARITIES = ['FL', 'IF', 'VVS1', 'VVS2', 'VS1', 'VS2', 'SI1', 'SI2', 'I1', 'I2', 'I3'], CUTS = ['EX', 'VG', 'G', 'F', 'P'], LABS = ['NONE', 'IGI', 'GIA', 'HRD', 'SGL', 'OTHER'];
@@ -65,8 +67,9 @@ function AddStone({ branchId, onClose, onDone }: { branchId: string; onClose: ()
   const [kind, setKind] = useState('DIAMOND'), [gem, setGem] = useState(''), [shape, setShape] = useState('ROUND'), [carat, setCarat] = useState(''), [colour, setColour] = useState(''), [clarity, setClarity] = useState(''), [cut, setCut] = useState(''), [lab, setLab] = useState('NONE'), [cert, setCert] = useState('');
   const [cost, setCost] = useState(''), [price, setPrice] = useState(''), [copies, setCopies] = useState('1'), [note, setNote] = useState('');
   const hundredths = Math.round(num(carat) * 100), n = Math.max(1, Math.round(num(copies)));
-  const m = useMutation({ mutationFn: () => api('/diamonds/stones', { body: { branchId, kind, ...(kind === 'GEMSTONE' && { gemName: gem }), shape, caratHundredths: hundredths, ...(colour && { colour }), ...(clarity && { clarity }), ...(cut && { cut }), lab, ...(cert && { certNo: cert }),
-    costPaise: rupeesToPaise(num(cost)), pricePaise: rupeesToPaise(num(price)), ...(n > 1 && { copies: n }), ...(note && { note }) } }), onSuccess: onDone });
+  const m = useSaveOnce({ path: '/diamonds/stones', body: () => ({ branchId, kind, ...(kind === 'GEMSTONE' && { gemName: gem }), shape, caratHundredths: hundredths, ...(colour && { colour }), ...(clarity && { clarity }), ...(cut && { cut }), lab, ...(cert && { certNo: cert }),
+    costPaise: rupeesToPaise(num(cost)), pricePaise: rupeesToPaise(num(price)), ...(n > 1 && { copies: n }), ...(note && { note }) }), text: () => `${n > 1 ? `${n} stones` : 'Stone'}: ${kind === 'GEMSTONE' ? gem : 'diamond'} ${(hundredths / 100).toFixed(2)} ct`, onSuccess: onDone });
+  if (m.unsure) return <UnsureWindow title="Add a stone" u={m.unsure} onClose={onClose} />;
   return (
     <Modal title="Add a stone" onClose={onClose}>
       <div className="grid grid-cols-2 gap-3"><Field label="Type"><select className={inputCls} value={kind} onChange={e => setKind(e.target.value)}><option value="DIAMOND">Diamond</option><option value="GEMSTONE">Coloured stone</option></select></Field>

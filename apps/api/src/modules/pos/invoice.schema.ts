@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import { PayMode } from '@ajay/shared';
 
 @Schema({ timestamps: true, minimize: false })
 export class Invoice {
@@ -18,7 +19,7 @@ export class Invoice {
   @Prop({ type: Object }) rateOverrides?: Record<string, number>;
   @Prop({ type: Types.ObjectId }) rateOverrideBy?: Types.ObjectId;
   @Prop({ type: Object }) totals: any;               // pricing.engine output (minus internal exchangeDetail)
-  @Prop({ type: [Object], default: [] }) payments: { mode: 'CASH' | 'UPI' | 'CARD'; amountPaise: number; ref?: string }[];
+  @Prop({ type: [Object], default: [] }) payments: { mode: PayMode; amountPaise: number; ref?: string }[];
   @Prop({ type: [Types.ObjectId], default: [] }) exchangeIds: Types.ObjectId[];
   /** INTERNAL: priced old-metal items {metal,grossMg,lessMg,netMg,purityPct,fineMg,ratePerGramPaise,valuePaise,remarks}. Never in customer output. */
   @Prop({ type: [Object], default: [] }) exchanges: any[];
@@ -40,6 +41,10 @@ export class Invoice {
   @Prop() remarks?: string;
   @Prop() clientUuid?: string;                       // offline idempotency (Phase 10)
   @Prop({ type: Types.ObjectId }) creditNoteOf?: Types.ObjectId;
+  /** Credit notes: 1 for the first return of a bill, 2 for the second… Missing on credit notes made before items could be returned one by one. */
+  @Prop() returnNo?: number;
+  /** Credit notes: how the value of the goods was given back. Money paid out is in `payments` too (negative). */
+  @Prop({ type: Object }) settlement?: { refundPaise: number; advancePaise: number; duePaise: number; points: number; pointsValuePaise: number };
   @Prop() reason?: string;
   @Prop() finalizedAt?: Date;
   @Prop({ type: Types.ObjectId }) finalizedBy?: Types.ObjectId;
@@ -50,6 +55,8 @@ export class Invoice {
   @Prop() provisionalNo?: string;
   @Prop() deviceId?: string;
   @Prop({ default: false }) negativeStock: boolean;
+  /** An offline bill that was held because of its price and then finished at the amount the customer had paid: that amount, what the server priced, who and when. */
+  @Prop({ type: Object }) held?: { paidPaise: number; pricedPaise: number; by: string; at: Date };
   createdAt: Date; // BY AKS
   updatedAt: Date; //BY AKS
 }
@@ -58,7 +65,9 @@ export const InvoiceSchema = SchemaFactory.createForClass(Invoice);
 
 InvoiceSchema.index({ branchId: 1, number: 1 }, { unique: true, partialFilterExpression: { number: { $type: 'string' } } });
 InvoiceSchema.index({ clientUuid: 1 }, { unique: true, partialFilterExpression: { clientUuid: { $type: 'string' } } });
-InvoiceSchema.index({ creditNoteOf: 1 }, { unique: true, partialFilterExpression: { creditNoteOf: { $type: 'objectId' } } });
+InvoiceSchema.index({ creditNoteOf: 1, finalizedAt: 1 });
+// Two returns of the same bill at the same moment cannot both count from the same stand. (Until December 2026 this was one credit note per bill; PosService drops that index.)
+InvoiceSchema.index({ creditNoteOf: 1, returnNo: 1 }, { unique: true, partialFilterExpression: { creditNoteOf: { $type: 'objectId' } } });
 
 // ---- Immutability: a locked invoice can never be changed or deleted through Mongoose ----
 InvoiceSchema.post('init', function (doc: any) { doc.$locals.wasLocked = doc.locked; });

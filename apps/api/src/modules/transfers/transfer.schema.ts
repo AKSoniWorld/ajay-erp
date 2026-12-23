@@ -9,7 +9,7 @@ export class Transfer {
   @Prop({ required: true, unique: true }) number: string;                        // PREFIX(from)-TR-FY-000001
   @Prop({ type: Types.ObjectId, required: true, index: true }) fromBranchId: Types.ObjectId;
   @Prop({ type: Types.ObjectId, required: true, index: true }) toBranchId: Types.ObjectId;
-  @Prop({ type: [Object], default: [] }) items: { productId: Types.ObjectId; sku: string; name: string; qty: number }[];
+  @Prop({ type: [Object], default: [] }) items: { productId: Types.ObjectId; sku: string; name: string; qty: number; huids?: string[] }[];   // huids: the hallmarked pieces that were sent
   @Prop({ enum: TRANSFER_STATUSES, default: 'PENDING', index: true }) status: TransferStatus;
   @Prop() note?: string;
   @Prop({ type: Types.ObjectId }) requestedBy?: Types.ObjectId;
