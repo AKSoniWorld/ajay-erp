@@ -87,7 +87,7 @@ const addSubcategory = useMutation({
       makingType: f.makingType,
       makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),
     } : {}),
-    stoneValuePaise: rupeesToPaise(num(f.stone)), huidRequired: f.huidRequired, ...(f.hsn && { hsn: f.hsn }),
+    stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn && { hsn: f.hsn }),
   });
   const valid = f.name.trim().length >= 2 && f.categoryId && f.subcategoryId && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
   const save = useMutation({

@@ -1,0 +1,22 @@
+{
+  "name": "ajay-erp",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @ajay/shared && npm run build -w @ajay/api",
+    "dev:api": "npm run build -w @ajay/shared && npm run start:dev -w @ajay/api",
+    "test": "npm run build -w @ajay/shared && npm test -w @ajay/api",
+    "seed": "npm run seed -w @ajay/api",
+    "dev:web": "npm run dev -w @ajay/web"
+  },
+  "dependencies": {
+    "and": "^0.0.3",
+    "build": "^0.1.4",
+    "npm": "^9.6.2",
+    "run": "^2.1.13",
+    "test": "^3.3.0"
+  }
+}
