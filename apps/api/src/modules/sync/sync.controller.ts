@@ -20,6 +20,9 @@ export class SyncController {
   @Get('ops') @Roles('ADMIN', 'OWNER')
   ops(@Query() q: OpsQueryDto, @CurrentUser() u: AuthUser) { return this.svc.listOps(u, q); }
 
+  @Post('ops/:id/finish') @HttpCode(200) @Roles('ADMIN', 'OWNER')
+  finish(@Param('id', ParseObjectIdPipe) id: string, @CurrentUser() u: AuthUser) { return this.svc.finish(id, u); }
+
   @Post('ops/:id/resolve') @HttpCode(200) @Roles('ADMIN', 'OWNER')
   resolve(@Param('id', ParseObjectIdPipe) id: string, @Body() dto: ResolveDto, @CurrentUser() u: AuthUser) { return this.svc.resolve(id, dto.note, u); }
 }

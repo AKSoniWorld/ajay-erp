@@ -25,12 +25,16 @@ export class SupplierPaymentDto {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   /** What this cash settles: CASH owed (default), or fine GOLD / SILVER owed — converted at the current 24K gold / silver market rate. */
   @IsOptional() @IsIn(['CASH', 'GOLD', 'SILVER']) settles?: 'CASH' | 'GOLD' | 'SILVER';
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class SupplierAdjustDto {
   @IsIn(['INCREASE', 'DECREASE']) type: 'INCREASE' | 'DECREASE';   // INCREASE = we owe more
   @IsInt() @Min(1) amountPaise: number;
   @IsString() @MinLength(3) reason: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
+
+import { BulkLotFieldsDto } from '../../bulk/dto/bulk.dto';
 
 export class PurchaseItemDto {
   @IsOptional() @IsMongoId() productId?: string;     // stock item → adds to branch stock
@@ -39,6 +43,8 @@ export class PurchaseItemDto {
   @IsInt() @Min(0) unitCostPaise: number;       // cash price per unit — or only the making/labour per unit when settled in fine
   /** Gold/silver stock item: owe the supplier its FINE weight (net × purity %) in metal; unitCostPaise is then the cash part only. */
   @IsOptional() @IsBoolean() settleInFine?: boolean;
+  /** A COMBINED LOT line (several pieces bought together by total weight). Needs no productId; qty is 1 and unitCostPaise is the whole lot's cash price. */
+  @IsOptional() @ValidateNested() @Type(() => BulkLotFieldsDto) bulk?: BulkLotFieldsDto;
 }
 export class InitialPaymentDto {
   @IsInt() @Min(1) amountPaise: number;
@@ -54,6 +60,7 @@ export class CreatePurchaseDto {
   @IsOptional() @IsInt() @Min(0) gstPaise?: number;
   @IsOptional() @ValidateNested() @Type(() => InitialPaymentDto) payment?: InitialPaymentDto;
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class CancelPurchaseDto { @IsString() @MinLength(3) reason: string; }
 export class PurchaseQueryDto extends PageQueryDto {
@@ -72,6 +79,7 @@ export class MetalPaymentDto {
   @IsOptional() @IsBoolean() fromRawInventory?: boolean;                  // take it out of the branch's raw (old) metal stock
   @IsOptional() @IsString() @MaxLength(60) ref?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 /** "Rate cut": turn a cash balance into fine weight (or back) at the current market rate. */
 export class ConvertDto {
@@ -79,6 +87,7 @@ export class ConvertDto {
   @IsIn(['GOLD', 'SILVER']) metal: 'GOLD' | 'SILVER';
   @IsOptional() @IsInt() @Min(1) amountPaise?: number;                    // for CASH_TO_FINE
   @IsOptional() @IsInt() @Min(1) fineMg?: number;                         // for FINE_TO_CASH
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class SupplierStatementQueryDto extends PageQueryDto {
   @IsOptional() @IsIn(['CASH', 'GOLD', 'SILVER']) account?: 'CASH' | 'GOLD' | 'SILVER';

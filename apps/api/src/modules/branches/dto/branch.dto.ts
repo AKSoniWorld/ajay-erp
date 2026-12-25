@@ -1,7 +1,7 @@
 import { OmitType, PartialType } from '@nestjs/mapped-types';
-import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsOptional, IsString, Matches, ValidateNested } from 'class-validator';
-import { GSTIN_REGEX, INDIAN_MOBILE_REGEX } from '@ajay/shared';
+import { Transform, Type } from 'class-transformer';
+import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, PAPERS, Paper, UPI_ID_REGEX } from '@ajay/shared';
 
 export class PrinterDto {
   @IsIn(['40x25', '50x25']) tagSize: '40x25' | '50x25';
@@ -19,8 +19,8 @@ export class CreateBranchDto {
   @Matches(/^[A-Za-z0-9]{2,6}$/) invoicePrefix: string;
   @IsOptional() @Matches(INDIAN_MOBILE_REGEX) whatsappNumber?: string;
   @IsOptional() @IsIn(['AMOUNT', 'AMOUNT_AND_FINE_WEIGHT']) exchangeDisplay?: 'AMOUNT' | 'AMOUNT_AND_FINE_WEIGHT';
-  @IsOptional() @IsIn(['A4', 'A5']) invoicePaper?: 'A4' | 'A5';
-  @IsOptional() @IsIn(['A4', 'A5']) receiptPaper?: 'A4' | 'A5';
+  @IsOptional() @IsIn(PAPERS as unknown as string[]) invoicePaper?: Paper;
+  @IsOptional() @IsIn(PAPERS as unknown as string[]) receiptPaper?: Paper;
   @IsOptional() @IsBoolean() gstRegistered?: boolean;   // false = unregistered branch (bill of supply only)
   @IsOptional() @ValidateNested() @Type(() => PrinterDto) printer?: PrinterDto;
 }
@@ -28,4 +28,17 @@ export class CreateBranchDto {
 // code & invoicePrefix are immutable once created (invoice numbering depends on them).
 export class UpdateBranchDto extends PartialType(OmitType(CreateBranchDto, ['code', 'invoicePrefix'] as const)) {
   @IsOptional() @IsBoolean() active?: boolean;
+}
+
+/** The staff discount limit. null (or left out) = no limit of that kind. */
+export class StaffDiscountDto {
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) maxPct?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000_000_00) maxPaise?: number | null;
+}
+
+/** The branch's UPI ID for the payment QR. null (or an empty text) removes it. */
+export class UpiDto {
+  @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value)) @Matches(UPI_ID_REGEX, { message: 'A UPI ID looks like shopname@bank' }) id?: string | null;
+  /** The name the customer's app shows while paying. */
+  @IsOptional() @IsString() @MaxLength(60) name?: string;
 }

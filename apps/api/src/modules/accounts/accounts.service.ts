@@ -1,8 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 //import { CASH_LIMIT_PAISE } from '../../common/constants';
+import { formatINR } from '../../common/utils/money';
+import { once, saveOnce } from '../../common/utils/once';
 import { financialYearCode } from '../../engines/numbering';
 import { BranchesService } from '../branches/branches.service';
 import { Counter } from '../catalog/counter.schema';
@@ -15,6 +17,9 @@ import { AccountAdjustDto, AdvanceDto, AdvanceRefundDto, DuePaymentDto, Statemen
 
 const oid = (s: any) => new Types.ObjectId(String(s));
 //const CASH_MSG = 'Cash receipts of ₹2,00,000 or more from one customer in a day are not permitted (Sec 269ST).';
+
+/** savedEarlierAt is set when this was a repeat of an entry that is already in the books: nothing was recorded now. */
+interface EntryAnswer { receiptNo?: string; advancePaise?: number; duePaise?: number; savedEarlierAt?: Date }
 
 @Injectable()
 export class AccountsService {
@@ -52,27 +57,39 @@ export class AccountsService {
     return doc;
   }
 
+  /** The answer for an entry that is already saved, or null. The same id with other details is a mix-up, so it is refused and says what was saved. */
+  private async earlier(customerId: string, kind: LedgerKind, dto: { amountPaise: number; mode: string }, requestId: string) {
+    const e = await this.ledger.findOne({ requestId }).lean();
+    if (!e) return null;
+    if (String(e.customerId) !== customerId || e.kind !== kind || Math.abs(e.delta) !== dto.amountPaise || e.mode !== dto.mode)
+      throw new ConflictException({ code: 'ALREADY_SAVED', message: `Already saved${e.receiptNo ? ` as receipt ${e.receiptNo}` : ''}: ${formatINR(Math.abs(e.delta))}, ${e.mode}. Nothing was recorded now. Close this and start again for another payment.` });
+    const a = await this.accounts.findOne({ customerId: oid(customerId) }).lean();
+    return { receiptNo: e.receiptNo, advancePaise: a?.advancePaise ?? 0, duePaise: a?.duePaise ?? 0, savedEarlierAt: e.at as Date | undefined };
+  }
+
   // ---------- advance ----------
   async receiveAdvance(customerId: string, dto: AdvanceDto, user: AuthUser) {
     await this.customers.findOne(customerId);
     await this.branches.assertAllExist([dto.branchId]);
-    return this.conn.transaction(async session => {
+    return once<EntryAnswer>(dto.requestId, id => this.earlier(customerId, 'ADVANCE_RECEIPT', dto, id), () => this.conn.transaction(async session => {
       // if (dto.mode === 'CASH' && (await this.dairy.cashToday(customerId, session)) + dto.amountPaise >= CASH_LIMIT_PAISE)
       //   throw new BadRequestException(CASH_MSG);
       const receiptNo = await this.nextNo(dto.branchId, 'AR', session);
       const a = await this.move(customerId, 'ADVANCE', dto.amountPaise, { kind: 'ADVANCE_RECEIPT', mode: dto.mode, ref: dto.ref,
-        receiptNo, branchId: oid(dto.branchId), note: dto.note, createdBy: oid(user.id) }, session);
+        receiptNo, branchId: oid(dto.branchId), note: dto.note, requestId: dto.requestId, createdBy: oid(user.id) }, session);
       return { receiptNo, advancePaise: a.advancePaise, duePaise: a.duePaise };
-    });
+    }));
   }
 
   async refundAdvance(customerId: string, dto: AdvanceRefundDto, user: AuthUser) {
     await this.customers.findOne(customerId);
-    return this.conn.transaction(async session => {
-      const a = await this.move(customerId, 'ADVANCE', -dto.amountPaise, { kind: 'ADVANCE_REFUND', mode: dto.mode,
-        note: dto.reason, createdBy: oid(user.id) }, session);
+    const branchId = dto.branchId ?? (user.branchIds.length === 1 ? user.branchIds[0] : undefined);      // the branch whose money goes out: without it the refund is missing from the day book
+    if (branchId) await this.branches.assertAllExist([branchId]);
+    return once<EntryAnswer>(dto.requestId, id => this.earlier(customerId, 'ADVANCE_REFUND', dto, id), () => this.conn.transaction(async session => {
+      const a = await this.move(customerId, 'ADVANCE', -dto.amountPaise, { kind: 'ADVANCE_REFUND', mode: dto.mode, ref: dto.ref,
+        note: dto.reason, ...(branchId && { branchId: oid(branchId) }), requestId: dto.requestId, createdBy: oid(user.id) }, session);
       return { advancePaise: a.advancePaise };
-    });
+    }));
   }
 
   /** Draft-time check (no writes). */
@@ -90,29 +107,55 @@ export class AccountsService {
       invoiceNumber: ref.invoiceNumber, createdBy: oid(ref.userId) }, session);
   }
 
+  // ---------- gold rate-lock (used by the gold module in its own transaction; same guarded move) ----------
+  advanceToGold(customerId: string, amount: number, ref: { entitlementNo: string; branchId: string; userId: string }, session: ClientSession) {
+    return this.move(customerId, 'ADVANCE', -amount, { kind: 'ADVANCE_TO_GOLD', ref: ref.entitlementNo, branchId: oid(ref.branchId),
+      note: `Locked as gold (${ref.entitlementNo})`, createdBy: oid(ref.userId) }, session);
+  }
+  /** Gold lock reversed, or the part of a payment too small to buy 1 mg: back into the ordinary advance. */
+  advanceFromGold(customerId: string, amount: number, ref: { entitlementNo: string; branchId: string; userId: string; note: string }, session: ClientSession) {
+    return this.move(customerId, 'ADVANCE', amount, { kind: 'ADVANCE_FROM_GOLD', ref: ref.entitlementNo, branchId: oid(ref.branchId),
+      note: ref.note, createdBy: oid(ref.userId) }, session);
+  }
+
   // ---------- due (credit sales) ----------
   addDue(customerId: string, amount: number, ref: { invoiceId: string; invoiceNumber: string; userId: string }, session: ClientSession) {
     return this.move(customerId, 'DUE', amount, { kind: 'DUE_CREATED', invoiceId: oid(ref.invoiceId),
       invoiceNumber: ref.invoiceNumber, createdBy: oid(ref.userId) }, session);
   }
 
+  /** What the customer owes now. */
+  async dueOf(customerId: string, session?: ClientSession): Promise<number> {
+    return (await this.accounts.findOne({ customerId: oid(customerId) }).session(session ?? null))?.duePaise ?? 0;
+  }
+
+  // ---------- returned goods (inside the credit note's transaction) ----------
+  /** Their value, kept for the customer's next bill. */
+  returnToAdvance(customerId: string, amount: number, ref: { invoiceId: string; invoiceNumber: string; branchId: string; userId: string }, session: ClientSession) {
+    return this.move(customerId, 'ADVANCE', amount, { kind: 'RETURN_ADVANCE', invoiceId: oid(ref.invoiceId), invoiceNumber: ref.invoiceNumber, branchId: oid(ref.branchId), createdBy: oid(ref.userId) }, session);
+  }
+  /** Their value, taken off what he owes. */
+  returnToDue(customerId: string, amount: number, ref: { invoiceId: string; invoiceNumber: string; branchId: string; userId: string }, session: ClientSession) {
+    return this.move(customerId, 'DUE', -amount, { kind: 'RETURN_DUE', invoiceId: oid(ref.invoiceId), invoiceNumber: ref.invoiceNumber, branchId: oid(ref.branchId), createdBy: oid(ref.userId) }, session);
+  }
+
   async collectDue(customerId: string, dto: DuePaymentDto, user: AuthUser) {
     await this.customers.findOne(customerId);
     await this.branches.assertAllExist([dto.branchId]);
-    return this.conn.transaction(async session => {
+    return once<EntryAnswer>(dto.requestId, id => this.earlier(customerId, 'DUE_PAYMENT', dto, id), () => this.conn.transaction(async session => {
       // if (dto.mode === 'CASH' && (await this.dairy.cashToday(customerId, session)) + dto.amountPaise >= CASH_LIMIT_PAISE)
         // throw new BadRequestException(CASH_MSG);
       const receiptNo = await this.nextNo(dto.branchId, 'PR', session);
       const a = await this.move(customerId, 'DUE', -dto.amountPaise, { kind: 'DUE_PAYMENT', mode: dto.mode, ref: dto.ref,
-        receiptNo, branchId: oid(dto.branchId), createdBy: oid(user.id) }, session);
+        receiptNo, branchId: oid(dto.branchId), requestId: dto.requestId, createdBy: oid(user.id) }, session);
       return { receiptNo, duePaise: a.duePaise };
-    });
+    }));
   }
 
   // ---------- admin ----------
   async adjust(customerId: string, dto: AccountAdjustDto, user: AuthUser) {
     await this.customers.findOne(customerId);
-    return this.conn.transaction(async session => {
+    return saveOnce(this.conn, `customer-adjust:${customerId}`, dto, async session => {
       const a = await this.move(customerId, dto.account, dto.type === 'INCREASE' ? dto.amountPaise : -dto.amountPaise,
         { kind: 'MANUAL', note: dto.reason, createdBy: oid(user.id) }, session);
       return { advancePaise: a.advancePaise, duePaise: a.duePaise };
@@ -141,7 +184,7 @@ export class AccountsService {
     ]);
     const sale = groups.find(g => g._id === 'SALE'), cn = groups.find(g => g._id === 'CREDIT_NOTE');
     const out: Record<string, unknown> = {
-      customer: { _id: customer._id, name: customer.name, mobile: customer.mobile },
+      customer: { _id: customer._id, name: customer.name, mobile: customer.mobile, smsOptOut: !!customer.smsOptOut },
       advance: { balancePaise: acct?.advancePaise ?? 0 },
       due: { balancePaise: acct?.duePaise ?? 0 },
       dairy: { balancePaise: schemes.reduce((s, x) => s + x.balancePaise, 0), schemes },

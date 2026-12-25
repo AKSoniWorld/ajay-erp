@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { AuthUser } from '@ajay/shared';
+import { AuthUser, payModeLabel } from '@ajay/shared';
 import { CurrentUser, RequirePermission } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
 import { CollectDto, CreateSchemeDto, DairyQueryDto, ManualAdjustDto } from './dto/dairy.dto';
@@ -37,7 +37,7 @@ export class DairyController {
     const r = await this.svc.receipt(no, u), sym = this.pdf.symbol;
     const buffer = await this.pdf.render(this.pdf.receiptDoc({
       title: 'DAIRY (MONTHLY SAVINGS) RECEIPT', receiptNo: r.receiptNo, date: r.date, branch: r.branch, customer: r.customer,
-      rows: [['Scheme no', r.schemeNo ?? ''], ['Payment mode', r.mode], ['Instalments covered', String(r.monthsCovered)],
+      rows: [['Scheme no', r.schemeNo ?? ''], ['Payment mode', payModeLabel(r.mode)], ['Instalments covered', String(r.monthsCovered)],
         ['Instalments paid so far', `${r.installmentsPaid} of ${r.totalInstallments}`], ['Total deposited', inr(r.totalDepositedPaise, sym)]],
       amountPaise: r.amountPaise }, q.size ?? r.branch.receiptPaper));
     return pdfFile(buffer, `${no}.pdf`, !!q.download);

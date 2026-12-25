@@ -1,0 +1,26 @@
+From 4a198d3e60b9bafdf0c42a12e89fbd4918f1e0a1 Mon Sep 17 00:00:00 2001
+From: Claude <claude@anthropic.com>
+Date: Tue, 22 Dec 2026 20:15:55 +0530
+Subject: [PATCH] Product form: only send huidRequired for a new product when
+ it is ticked
+
+---
+ apps/web/src/features/products/ProductForm.tsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/apps/web/src/features/products/ProductForm.tsx b/apps/web/src/features/products/ProductForm.tsx
+index 9434f67..bb872c3 100644
+--- a/apps/web/src/features/products/ProductForm.tsx
++++ b/apps/web/src/features/products/ProductForm.tsx
+@@ -87,7 +87,7 @@ const addSubcategory = useMutation({
+       makingType: f.makingType,
+       makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),
+     } : {}),
+-    stoneValuePaise: rupeesToPaise(num(f.stone)), huidRequired: f.huidRequired, ...(f.hsn && { hsn: f.hsn }),
++    stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn && { hsn: f.hsn }),
+   });
+   const valid = f.name.trim().length >= 2 && f.categoryId && f.subcategoryId && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
+   const save = useMutation({
+-- 
+2.43.0
+

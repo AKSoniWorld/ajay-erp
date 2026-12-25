@@ -18,7 +18,7 @@ export const PLANNED: Planned[] = [
   { path: 'dairy', title: 'Dairy savings', points: ['Open schemes, collect monthly instalments (receipt PDF), missed months, maturity'] },
   { path: 'products', title: 'Products', points: ['Catalog with photos, QR code, tag printing (40×25 and 50×25 mm)'] },
   { path: 'inventory', title: 'Stock by branch', points: ['Stock per branch, movement history, raw (old) metal stock'] },
-  { path: 'transfers', title: 'Transfers', points: ['Request, approve, dispatch and receive stock between branches'] },
+  { path: 'transfers', title: 'Transfers', points: ['Send stock to another branch, and accept or reject what another branch sends'] },
   { path: 'suppliers', title: 'Suppliers & purchases', points: ['Purchases, cash and fine gold/silver balances, payments and rate cuts'] },
   { path: 'reports', title: 'Reports', points: ['Sales (GST and no-GST apart), branch comparison, old gold/silver, dairy, stock, ledgers — on screen, CSV and PDF'] },
   { path: 'branches', title: 'Branches', points: ['GSTIN, state, GST registration, printer and WhatsApp settings'] },

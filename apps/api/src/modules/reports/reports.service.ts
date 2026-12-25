@@ -13,6 +13,7 @@ import { RawStock } from '../exchange/raw.schema';
 import { BranchStock, StockMovement } from '../inventory/stock.schema';
 import { Invoice } from '../pos/invoice.schema';
 import { Supplier, SupplierLedger } from '../suppliers/supplier.schema';
+import { GRAN_COLUMN, GRAN_NAME, Gran, maxDaysFor, periodExpr } from './periods';
 import { Report } from './report.types';
 import { ReportQueryDto } from './reports.dto';
 
@@ -40,10 +41,10 @@ export class ReportsService {
   ) {}
 
   // ---------- helpers ----------
-  range(q: { from?: string; to?: string }) {
+  range(q: { from?: string; to?: string }, gran?: Gran) {
     const r = istRange(q.from, q.to);
     if (!r.valid || r.from >= r.to) throw new BadRequestException('Invalid date range');
-    if (r.to.getTime() - r.from.getTime() > 366 * 86_400_000) throw new BadRequestException('Date range is limited to 366 days');
+    if (r.to.getTime() - r.from.getTime() > maxDaysFor(gran) * 86_400_000) throw new BadRequestException(`Date range is limited to ${maxDaysFor(gran)} days for this grouping`);
     return r;
   }
   branchMatch(user: AuthUser, branchId?: string) {
@@ -80,21 +81,20 @@ export class ReportsService {
 
   // ---------- 1. sales (daily / monthly) — GST and non-GST kept apart ----------
   async sales(q: ReportQueryDto, user: AuthUser): Promise<Report> {
-    const r = this.range(q), names = await this.branchNames();
+    const gran: Gran = q.granularity ?? 'day', r = this.range(q, gran), names = await this.branchNames();
     const and: any[] = [{ status: 'FINAL', finalizedAt: { $gte: r.from, $lt: r.to } }];
     const bm = this.branchMatch(user, q.branchId); if (bm) and.push({ branchId: bm });
     if (q.taxMode) and.push(q.taxMode === 'GST' ? { $or: [{ taxMode: 'GST' }, { taxMode: { $exists: false } }] } : { taxMode: 'NON_GST' });
     if (user.role === 'STAFF') and.push({ createdBy: oid(user.id) });        // POS staff: their own sales only
-    const fmt = q.granularity === 'month' ? '%Y-%m' : '%Y-%m-%d';
     const groups = await this.invoiceGroups({ $and: and }, {
-      period: { $dateToString: { format: fmt, date: '$finalizedAt', timezone: 'Asia/Kolkata' } },
+      period: periodExpr(gran, '$finalizedAt'),
       branchId: '$branchId', taxMode: { $ifNull: ['$taxMode', 'GST'] } }, { '_id.period': 1, '_id.taxMode': 1 });
     const rows = groups.map(g => ({ period: g._id.period, branch: names.get(String(g._id.branchId)) ?? '', taxMode: g._id.taxMode,
       invoices: g.invoices, salesPaise: g.salesPaise, returnsPaise: g.returnsPaise, netPaise: g.salesPaise - g.returnsPaise, gstPaise: g.gstPaise,
       exchangePaise: g.exchangePaise, dairyPaise: g.dairyPaise, advancePaise: g.advancePaise, duePaise: g.duePaise }));
-    return { title: `${q.granularity === 'month' ? 'Monthly' : 'Daily'} sales`, period: { from: r.fromStr, to: r.toStr },
+    return { title: `${GRAN_NAME[gran]} sales`, period: { from: r.fromStr, to: r.toStr },
       columns: [
-        { key: 'period', label: q.granularity === 'month' ? 'Month' : 'Date', type: 'text' }, { key: 'branch', label: 'Branch', type: 'text' },
+        { key: 'period', label: GRAN_COLUMN[gran], type: 'text' }, { key: 'branch', label: 'Branch', type: 'text' },
         { key: 'taxMode', label: 'Type', type: 'text' }, { key: 'invoices', label: 'Bills', type: 'int' },
         { key: 'salesPaise', label: 'Sales', type: 'money' }, { key: 'returnsPaise', label: 'Returns', type: 'money' },
         { key: 'netPaise', label: 'Net sales', type: 'money' }, { key: 'gstPaise', label: 'GST', type: 'money' },

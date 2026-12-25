@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { RawMovement, RawStock, RawType } from './raw.schema';
 
@@ -50,9 +51,9 @@ export class RawInventoryService {
     return { stock: doc, movement };
   }
 
-  async adjust(dto: { branchId: string; metal: 'GOLD' | 'SILVER'; type: 'MELT_OUT' | 'ADJUST'; netMg: number; fineMg: number; note: string }, actorId: string) {
+  async adjust(dto: { branchId: string; metal: 'GOLD' | 'SILVER'; type: 'MELT_OUT' | 'ADJUST'; netMg: number; fineMg: number; note: string; requestId?: string }, actorId: string) {
     await this.branches.assertAllExist([dto.branchId]);
-    return this.conn.transaction(session => this.move({ ...dto, refType: 'MANUAL', actorId }, session));
+    return saveOnce(this.conn, 'raw-adjust', dto, session => this.move({ ...dto, refType: 'MANUAL', actorId }, session));
   }
 
   list(scope: string[] | undefined, branchId?: string) {

@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
+import { Types } from 'mongoose';
 
 // Suppliers are settled in CASH and in FINE gold/silver. Purity: 24K = 100%, 22K = 91.6%, 18K = 75%.
 // Cash ↔ fine conversions use the 24K gold / silver MARKET rate.
@@ -37,6 +38,7 @@ beforeAll(async () => {
   app = mod.createNestApplication(); configureApp(app); await app.init();
   ledgerModel = app.get(getModelToken(SupplierLedger.name));
 
+
   admin = await login('9876543210', 'Admin@12345');
   branchA = (await http().post('/api/v1/branches').set(auth(admin)).send({ code: 'RNC1', name: 'Main', invoicePrefix: 'RNC1' })).body._id;
   const mk = (n: string, m: string, r: string) => http().post('/api/v1/users').set(auth(admin)).send({ name: n, mobile: m, password: 'Pass@12345', role: r, branchIds: [branchA] });
@@ -68,7 +70,11 @@ describe('Purity table and market rates', () => {
 
 describe('Purchases settled in fine weight', () => {
   it('the purchase list names the supplier', async () => {
-    await purchase({ items: [{ description: 'Packing', qty: 1, unitCostPaise: 1000 }] }).expect(201);
+    const listSupplier = (await http().post('/api/v1/suppliers').set(auth(owner))
+      .send({ name: 'List Test Supplier', mobile: '9111111112' }).expect(201)).body._id;
+    await http().post('/api/v1/purchases').set(auth(owner))
+      .send({ supplierId: listSupplier, branchId: branchA, billDate: new Date().toISOString(),
+        items: [{ description: 'Packing', qty: 1, unitCostPaise: 1000 }] }).expect(201);
     const list = await http().get('/api/v1/purchases').set(auth(owner)).expect(200);
     expect(typeof list.body.items[0].supplierName).toBe('string');
   });
@@ -141,7 +147,7 @@ describe('Rate cut: converting what we owe between cash and fine', () => {
 
 describe('Integrity', () => {
   it('each account’s ledger adds up to its balance and cannot be edited', async () => {
-    const rows = await ledgerModel.find({ supplierId: supplier }).lean();
+    const rows = await ledgerModel.find({ supplierId: new Types.ObjectId(supplier) }).lean();
     const net = (a: string) => rows.filter((r: any) => r.account === a).reduce((s: number, r: any) => s + r.delta, 0);
     expect([net('CASH'), net('GOLD'), net('SILVER')]).toEqual(await bal());
     await expect(ledgerModel.updateOne({}, { delta: 1 })).rejects.toThrow('append-only');
@@ -153,5 +159,20 @@ describe('Integrity', () => {
     await http().post(`/api/v1/purchases/${id}/cancel`).set(auth(admin)).send({ reason: 'wrong bill' }).expect(201);
     expect(await bal()).toEqual([3_000_000, 16_000, 85_000]);
     expect(await stock(chain)).toBe(3);
+  });
+});
+
+describe('An entry sent again after a lost answer', () => {
+  it('a payment, a purchase and a shop expense with a requestId are recorded once, also when both arrive together', async () => {
+    const id = (await http().post('/api/v1/suppliers').set(auth(owner)).send({ name: 'Retry Supplier', mobile: '9111111113' }).expect(201)).body._id;
+    const book = async () => { const b = (await http().get(`/api/v1/suppliers/${id}`).set(auth(owner)).expect(200)).body; return [b.balances.balancePaise, b.purchases.count]; };
+    const buy = () => http().post('/api/v1/purchases').set(auth(owner)).send({ supplierId: id, branchId: branchA, billDate: '2026-12-01T00:00:00+05:30', items: [{ productId: chain, qty: 1, unitCostPaise: 500_000 }], requestId: 'retry-buy-1' });
+    const [a, b] = await Promise.all([buy(), buy()]); expect([a.status, b.status]).toEqual([201, 201]); expect(a.body.number).toBe(b.body.number); expect(await book()).toEqual([500_000, 1]);
+    const settle = (amountPaise: number) => http().post(`/api/v1/suppliers/${id}/payments`).set(auth(owner)).send({ branchId: branchA, mode: 'BANK', amountPaise, requestId: 'retry-pay-1' });
+    const p = (await settle(200_000).expect(201)).body, again = (await settle(200_000).expect(201)).body;
+    expect(again.voucherNo).toBe(p.voucherNo); expect(again.savedEarlierAt).toBeTruthy(); expect(p.savedEarlierAt).toBeUndefined(); expect(await book()).toEqual([300_000, 1]);
+    expect((await settle(100_000).expect(409)).body.code).toBe('ALREADY_SAVED'); expect(await book()).toEqual([300_000, 1]);
+    const spend = () => http().post('/api/v1/daybook/entries').set(auth(owner)).send({ branchId: branchA, kind: 'EXPENSE', mode: 'CASH', amountPaise: 4_000, category: 'Tea', requestId: 'retry-tea-1' });
+    expect((await spend().expect(201)).body.voucherNo).toBe((await spend().expect(201)).body.voucherNo);
   });
 });

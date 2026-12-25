@@ -1,10 +1,11 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsMongoId, IsObject, IsOptional, IsString, IsUUID,
   Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
-import { INDIAN_MOBILE_REGEX } from '@ajay/shared';
+import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, PAN_REGEX, PAY_MODES, PayMode } from '@ajay/shared';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
+import { cleanPan } from '../../customers/dto/customer.dto';
 import { PaymentDto, QuoteDto } from '../../pos/dto/pos.dto';
 import { SYNC_STATUSES } from '../sync.schema';
 
@@ -23,6 +24,8 @@ export class InlineCustomerDto {
   @IsString() @MinLength(2) name: string;
   @Matches(INDIAN_MOBILE_REGEX) mobile: string;
   @IsOptional() @IsString() @MaxLength(300) address?: string;
+  @IsOptional() @Transform(cleanPan) @Matches(PAN_REGEX, { message: 'PAN must be 5 letters, 4 digits and 1 letter, like ABCDE1234F' }) pan?: string | null;
+  @IsOptional() @Transform(cleanPan) @Matches(GSTIN_REGEX, { message: 'A GSTIN has 15 characters, like 20ABCDE1234F1Z5' }) gstin?: string | null;
 }
 /** A sale rung up on a device while offline. Same lines/exchange/dairy/advance fields as a normal quote. */
 export class OfflineSaleDto extends QuoteDto {
@@ -33,12 +36,16 @@ export class OfflineSaleDto extends QuoteDto {
   @IsOptional() @IsBoolean() allowDue?: boolean;
   @ValidateNested() @Type(() => ClientTotalsDto) clientTotals: ClientTotalsDto;   // what the customer was charged on the device
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
+  @IsOptional() @IsBoolean() printPhotos?: boolean;
 }
 export class OfflineDairyDto {
   @IsMongoId() schemeId: string;
   @IsInt() @Min(1) amountPaise: number;
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(PAY_MODES as unknown as string[]) mode: PayMode;
   @IsOptional() @IsString() @MaxLength(60) ref?: string;
+  @IsOptional() @IsMongoId() branchId?: string;                       // whose owner reviews it when it cannot be recorded
+  @IsOptional() @IsISO8601() offlineAt?: string;                      // when the customer paid
+  @IsOptional() @IsString() @MaxLength(60) provisionalNo?: string;    // the number on the slip printed on the device
 }
 
 export class PullQueryDto {

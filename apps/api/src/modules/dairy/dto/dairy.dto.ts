@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsBoolean, IsDate, IsIn, IsInt, IsMongoId, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 export class CreateSchemeDto {
   @IsMongoId() customerId: string;
@@ -10,17 +11,20 @@ export class CreateSchemeDto {
   @IsIn([6, 11, 12]) durationMonths: 6 | 11 | 12;
   @IsIn(['NORMAL', 'BONUS']) type: 'NORMAL' | 'BONUS';
   @IsOptional() @IsInt() @Min(1) @Max(3) bonusInstallments?: number; // BONUS only (default 1)
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class CollectDto {
   @IsInt() @Min(1) amountPaise: number;                      // must be a whole number of monthly installments
-  @IsIn(['CASH', 'UPI', 'CARD']) mode: 'CASH' | 'UPI' | 'CARD';
+  @IsIn(PAY_MODES as unknown as string[]) mode: PayMode;
   @IsOptional() @IsString() @MaxLength(60) ref?: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class ManualAdjustDto {
   @IsMongoId() schemeId: string;
   @IsIn(['CREDIT', 'DEBIT']) type: 'CREDIT' | 'DEBIT';
   @IsInt() @Min(1) amountPaise: number;
   @IsString() @MinLength(3) reason: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }
 export class DairyQueryDto extends PageQueryDto {
   @IsOptional() @IsMongoId() branchId?: string;

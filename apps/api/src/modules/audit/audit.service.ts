@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { AuditLog } from './audit.schema';
 
-const SENSITIVE = /password|token|hash|secret/i;
+const SENSITIVE = /password|token|hash|secret|^pan$/i;
 export function redact(v: any): any {
   if (Array.isArray(v)) return v.map(redact);
   if (v && typeof v === 'object')

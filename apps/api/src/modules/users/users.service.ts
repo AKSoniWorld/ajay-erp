@@ -9,7 +9,8 @@ import { BranchesService } from '../branches/branches.service';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
 import { User } from './user.schema';
 
-export type RefreshToken = { hash: string; expiresAt: Date };
+/** One signed-in device. `prev` is the code it used last, `old` the ones before that and the ones that never arrived. */
+export type RefreshToken = { hash: string; expiresAt: Date; prev?: string; old?: { hash: string; at: Date }[] };
 
 @Injectable()
 export class UsersService implements OnApplicationBootstrap {
@@ -18,8 +19,11 @@ export class UsersService implements OnApplicationBootstrap {
 
   /** Seeds the first ADMIN from env when the users collection is empty. */
   async onApplicationBootstrap() {
-    if (!env.ADMIN_MOBILE || !env.ADMIN_PASSWORD) return;
     if ((await this.model.countDocuments()) > 0) return;
+    if (!env.ADMIN_MOBILE || !env.ADMIN_PASSWORD) {
+      this.log.warn('Nobody can sign in yet: there are no users. Fill in ADMIN_MOBILE and ADMIN_PASSWORD in the .env file and start the ERP again.');
+      return;
+    }
     await this.model.create({
       name: env.ADMIN_NAME, mobile: env.ADMIN_MOBILE, role: 'ADMIN', branchIds: [],
       passwordHash: await argon2.hash(env.ADMIN_PASSWORD),
@@ -79,7 +83,18 @@ export class UsersService implements OnApplicationBootstrap {
   findActiveById(id: string) { return this.model.findOne({ _id: id, active: true }).lean(); }
   findByMobileWithSecrets(mobile: string) { return this.model.findOne({ mobile }).select('+passwordHash +refreshTokens'); }
   findByIdWithSecrets(id: string) { return this.model.findById(id).select('+refreshTokens'); }
-  setRefreshTokens(id: string, tokens: RefreshToken[], markLogin = false) {
-    return this.model.updateOne({ _id: id }, { $set: { refreshTokens: tokens, ...(markLogin && { lastLoginAt: new Date() }) } });
+  /** Adds a session; when there are more than `max`, the ones used longest ago go. Each change touches one session only, so two devices never undo each other. */
+  async addSession(id: string, session: RefreshToken, max: number) {
+    await this.model.updateOne({ _id: id }, { $pull: { refreshTokens: { expiresAt: { $lte: new Date() } } } } as any);
+    await this.model.updateOne({ _id: id }, { $push: { refreshTokens: { $each: [session], $sort: { expiresAt: 1 }, $slice: -max } }, $set: { lastLoginAt: new Date() } } as any);
+  }
+  /** Replaces the session that still has this code. False when it changed in the meantime. */
+  async replaceSession(id: string, hash: string, next: RefreshToken): Promise<boolean> {
+    const r = await this.model.updateOne({ _id: id, 'refreshTokens.hash': hash }, { $set: { 'refreshTokens.$': next } } as any);
+    return r.matchedCount > 0;
+  }
+  async endSession(id: string, hash: string) {
+    await this.model.updateOne({ _id: id }, { $pull: { refreshTokens: { hash } } } as any);
+    await this.model.updateOne({ _id: id }, { $pull: { refreshTokens: { prev: hash } } } as any);      // the device never got its newer code
   }
 }

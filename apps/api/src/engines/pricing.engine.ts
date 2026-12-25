@@ -4,6 +4,10 @@ export type Paise = number;
 export interface InvoiceLine {
   name: string; sku: string; metalValue: Paise; making: Paise;
   hsn?: string; qty?: number; karat?: number; purityPct?: number; grossMg?: number; netMg?: number; // jewellery details (customer-visible)
+  huids?: string[];   // hallmark ids of the pieces on this line
+  photo?: string;     // address of the picture that is printed next to it
+  diamond?: { summary: string; count: number; caratHundredths: number; stones: unknown[] };   // stone details of a diamond piece
+  ratePerGramPaise?: Paise; makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT'; makingValue?: number;   // applied SALE rate + making method (customer-visible)
 }
 export interface ExchangeItem {
   metal: 'GOLD' | 'SILVER';
@@ -18,6 +22,9 @@ export interface PricingInput {
   exchanges?: ExchangeItem[];
   dairyAdjustment?: Paise;      // requested
   dairyAvailable?: Paise;       // ledger balance usable
+  goldAdjustment?: Paise;       // value of gold entitlement used (weight × the bill's rate for that purity)
+  loyaltyAdjustment?: Paise;    // value of loyalty points used
+  metalAccountAdjustment?: Paise; // value of metal taken from the customer's metal account
   discountPaise?: Paise;        // fixed discount, deducted before GST
 }
 
@@ -27,9 +34,9 @@ export const netMg = (e: ExchangeItem) => {
   if (e.lessMg < 0 || e.lessMg > e.grossMg) throw new Error('Invalid less weight');
   return e.grossMg - e.lessMg;
 };
-/** Fine weight (mg) = net weight ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â purity %. */
+/** Fine weight (mg) = net weight × purity %. */
 export const fineMg = (e: ExchangeItem) => Math.round((netMg(e) * e.purityPct) / 100);
-/** Old-metal value = fine weight ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â exchange rate. */
+/** Old-metal value = fine weight × exchange rate. */
 export const exchangeValue = (e: ExchangeItem): Paise => Math.round((fineMg(e) * e.ratePerGramPaise) / 1000);
 
 export function calculate(input: PricingInput) {
@@ -111,7 +118,18 @@ export function calculate(input: PricingInput) {
   if (dairy > (input.dairyAvailable ?? 0)) throw new Error('Dairy adjustment exceeds ledger balance');
   if (dairy > Math.max(subtotal, 0)) throw new Error('Dairy adjustment exceeds payable');
 
-  const exactPayable = subtotal - dairy;
+  const gold = input.goldAdjustment ?? 0;
+  if (gold < 0) throw new Error('Gold adjustment cannot be negative');
+  if (gold > Math.max(subtotal - dairy, 0)) throw new Error('Gold entitlement used is more than the payable amount');
+
+  const metalAccount = input.metalAccountAdjustment ?? 0;
+  if (metalAccount < 0) throw new Error('Metal account adjustment cannot be negative');
+  if (metalAccount > Math.max(subtotal - dairy - gold, 0)) throw new Error('Metal from the customer\'s account is worth more than the payable amount');
+  const loyalty = input.loyaltyAdjustment ?? 0;
+  if (loyalty < 0) throw new Error('Loyalty adjustment cannot be negative');
+  if (loyalty > Math.max(subtotal - dairy - gold - metalAccount, 0)) throw new Error('Loyalty points used are worth more than the payable amount');
+
+  const exactPayable = subtotal - dairy - gold - metalAccount - loyalty;
   const finalPayable = roundToRupee(exactPayable);
   const roundOff = finalPayable - exactPayable;
 
@@ -119,7 +137,7 @@ export function calculate(input: PricingInput) {
     jewellery, making, taxableBeforeDiscount, discountPaise, discountAppliedPaise,
     makingAfterDiscount, jewelleryAfterDiscount, makingDiscountPaise, productDiscountPaise,
     discountTaxablePaise, taxable, gstRate, cgst, sgst, gst, grossTotal,
-    goldExchange, silverExchange, subtotal, dairy, exactPayable, roundOff, finalPayable,
+    goldExchange, silverExchange, subtotal, dairy, gold, metalAccount, loyalty, exactPayable, roundOff, finalPayable,
     exchangeDetail: ex.map(e => ({ ...e, netMg: netMg(e), fineMg: fineMg(e), value: exchangeValue(e) })),
   };
 }
@@ -128,7 +146,10 @@ export function calculate(input: PricingInput) {
 export function toCustomerInvoice(r: ReturnType<typeof calculate>, lines: InvoiceLine[],
   meta: { customer: string; remarks?: string },
   opts: { exchangeDisplay?: 'AMOUNT' | 'AMOUNT_AND_FINE_WEIGHT'; goldFineMg?: number; silverFineMg?: number;
-    settlement?: { advance: number; received: number; due: number } } = {}) {
+    settlement?: { advance: number; received: number; due: number };
+    goldRedemptions?: { karat: number; goldMg: number; invoiceRatePaise: number; valuePaise: number }[];
+    loyalty?: { redeemedPoints?: number; earnedPoints?: number };
+    metalAccount?: { fineMg: number } } = {}) {
   return {
     customer: meta.customer, remarks: meta.remarks ?? '',
     items: lines.map(l => ({
@@ -138,8 +159,13 @@ export function toCustomerInvoice(r: ReturnType<typeof calculate>, lines: Invoic
       ...(l.purityPct !== undefined && { purityPct: l.purityPct }),
       ...(l.grossMg !== undefined && { grossWeightMg: l.grossMg }),
       ...(l.netMg !== undefined && { netWeightMg: l.netMg }),
+      // Sale rate applied and making charge are shown on the invoice. Old-metal (exchange) rates are never part of this view.
+      jewelleryValue: l.metalValue, making: l.making, ...(l.huids?.length && { huids: l.huids }), ...(l.photo && { photo: l.photo }), ...(l.diamond && { diamond: l.diamond }),
+      ...(l.ratePerGramPaise !== undefined && { ratePerGramPaise: l.ratePerGramPaise }),
+      ...(l.makingType !== undefined && { makingType: l.makingType, makingValue: l.makingValue }),
       amount: l.metalValue + l.making,
     })),
+    jewelleryTotal: r.jewellery, makingTotal: r.making,
     taxableBeforeDiscount: r.taxableBeforeDiscount,
     discountPaise: r.discountPaise,
     discountAppliedPaise: r.discountAppliedPaise,
@@ -155,6 +181,13 @@ export function toCustomerInvoice(r: ReturnType<typeof calculate>, lines: Invoic
     ...(opts.exchangeDisplay === 'AMOUNT_AND_FINE_WEIGHT' &&
       { oldGoldFineWeightMg: opts.goldFineMg ?? 0, oldSilverFineWeightMg: opts.silverFineMg ?? 0 }),
     dairyAdjustment: r.dairy,
+    ...(r.gold && { goldAdjustment: r.gold }),
+    ...(r.loyalty && { loyaltyAdjustment: r.loyalty }),
+    ...(r.metalAccount && { metalAccountAdjustment: r.metalAccount }),
+    ...(opts.goldRedemptions?.length && { goldRedemptions: opts.goldRedemptions }),
+    ...(opts.metalAccount?.fineMg && { metalAccountFineMg: opts.metalAccount.fineMg }),
+    ...(opts.loyalty?.redeemedPoints && { loyaltyRedeemedPoints: opts.loyalty.redeemedPoints }),
+    ...(opts.loyalty?.earnedPoints && { loyaltyEarnedPoints: opts.loyalty.earnedPoints }),
     roundOff: r.roundOff,
     ...(opts.settlement && { advanceAdjusted: opts.settlement.advance, amountReceived: opts.settlement.received, balanceDue: opts.settlement.due }),
     netPayable: r.finalPayable,

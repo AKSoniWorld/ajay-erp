@@ -1,28 +1,24 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { randomBytes } from 'crypto';
-import { mkdir, unlink, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import * as QRCode from 'qrcode';
-import { Model, Types } from 'mongoose';
-import { env } from '../../config';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
+import { NewItem, productOfNewItem } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
+import { deletePhoto, detectImage, savePhoto } from '../../common/utils/images';
+import { saveOnce } from '../../common/utils/once';
+import { HuidService } from '../huid/huid.service';
+import { InventoryService } from '../inventory/inventory.service';
+import { Supplier } from '../suppliers/supplier.schema';
 import { CategoriesService } from './categories.service';
 import { Counter } from './counter.schema';
-import { CreateProductDto, ProductQueryDto, UpdateProductDto } from './dto/catalog.dto';
+import { CreateProductDto, NewProductDto, ProductQueryDto, UpdateProductDto } from './dto/catalog.dto';
 import { Product } from './product.schema';
 
 const PREFIX = { GOLD: 'G', SILVER: 'S', DIAMOND: 'D' } as const;
 const MAX_IMAGES = 8;
 export const QR_PREFIX = 'AJ:';
 
-/** Returns the file extension if the bytes are really a JPEG/PNG/WebP, else null. */
-export function detectImage(b: Buffer): 'jpg' | 'png' | 'webp' | null {
-  if (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
-  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
-  if (b.length > 12 && b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP') return 'webp';
-  return null;
-}
+export { detectImage };
 
 @Injectable()
 export class ProductsService {
@@ -30,16 +26,64 @@ export class ProductsService {
     @InjectModel(Product.name) private model: Model<Product>,
     @InjectModel(Counter.name) private counters: Model<any>,
     private categories: CategoriesService,
+    @InjectConnection() private conn: Connection,
+    private inventory: InventoryService, private huid: HuidService,
+    @InjectModel(Supplier.name) private suppliers: Model<Supplier>,
   ) {}
 
-  private async nextSku(metal: keyof typeof PREFIX) {
+  private async nextSku(metal: keyof typeof PREFIX, session?: ClientSession) {
     const p = PREFIX[metal];
-    const c = await this.counters.findOneAndUpdate({ _id: `sku:${p}` }, { $inc: { seq: 1 } }, { new: true, upsert: true });
+    const c = await this.counters.findOneAndUpdate({ _id: `sku:${p}` }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
     return `${p}-${String(c.seq).padStart(6, '0')}`;
   }
 
-  async create(dto: CreateProductDto, actorId: string) {
+  /**
+   * From the product form, all or nothing: the product, its pieces at the branch and their HUIDs. With a branch and no number of pieces,
+   * one piece is added. The same request sent again does not add a second product.
+   */
+  async add(dto: NewProductDto, actorId: string) {
+    const { requestId: _, branchId, openingQty = 1, huids = [], ...product } = dto;
+    if (huids.length && !branchId) throw new BadRequestException('Choose the branch that holds the pieces with these HUIDs');
+    if (huids.length > openingQty) throw new BadRequestException(`${huids.length} HUIDs for ${openingQty} piece(s): enter one HUID per piece`);
+    return saveOnce(this.conn, 'product', dto, async session => {
+      const p = await this.create(product, actorId, session);
+      if (branchId && openingQty > 0) await this.inventory.move({ productId: String(p._id), branchId, type: 'OPENING', qty: openingQty, refType: 'MANUAL', actorId }, session);
+      if (branchId && huids.length) await this.huid.registerIn({ productId: String(p._id), branchId, huids }, actorId, session);
+      return p;
+    });
+  }
+
+  /** The hidden category of items that were sold without being in the system. When such an item comes back, the owner gives it its real category. */
+  async directSaleCategory(): Promise<string> { return this.categories.hidden('Sold directly on a bill'); }
+
+  /** Has the owner given it a category already? An item that was typed on a bill starts in the hidden one. */
+  async hasRealCategory(p: { categoryId: any }) { return String(p.categoryId) !== (await this.directSaleCategory()); }
+
+  /** Inside the transaction that finishes a bill: an item that is not in the system becomes a product, hidden from the lists, with the pieces that are sold now. */
+  async addFromBill(i: { id: string; item: NewItem; makingType?: any; makingValue?: number; qty: number; huids?: string[]; branchId: string; categoryId: string; invoiceId: string; invoiceNumber: string; photo?: string }, actorId: string, session: ClientSession) {
+    const { _id, sku: _new, active: _a, ...p } = productOfNewItem(i.id, i.item, i), sku = await this.nextSku(p.metal, session);
+    const [created] = await this.model.create([{ ...p, _id: new Types.ObjectId(_id), sku, shortName: p.name.slice(0, 16), categoryId: new Types.ObjectId(i.categoryId), qrPayload: QR_PREFIX + sku, images: i.photo ? [i.photo] : [],
+      active: false, soldDirectly: true, createdBy: new Types.ObjectId(actorId) } as any], { session });
+    await this.inventory.move({ productId: _id, branchId: i.branchId, type: 'OPENING', qty: i.qty, refType: 'INVOICE', refId: i.invoiceId, note: `Not in the system before, sold on bill ${i.invoiceNumber}`, actorId }, session);
+    if (i.huids?.length) await this.huid.registerIn({ productId: _id, branchId: i.branchId, huids: i.huids }, actorId, session);
+    return created;
+  }
+
+  /** The vendor of a product is optional; when there is one he must be on the list of suppliers. */
+  private async assertVendor(id?: string | null) {
+    if (id && !(await this.suppliers.exists({ _id: id }))) throw new BadRequestException('Unknown vendor');
+  }
+
+  /** Name and mobile of the vendors of these products. Only for people who may see suppliers. */
+  async vendorsOf(products: { supplierId?: any }[]) {
+    const ids = [...new Set(products.map(p => p.supplierId).filter(Boolean).map(String))];
+    const rows = ids.length ? await this.suppliers.find({ _id: { $in: ids } }).select('name mobile').lean() : [];
+    return new Map(rows.map(s => [String(s._id), { _id: s._id, name: s.name, mobile: s.mobile }]));
+  }
+
+  async create(dto: CreateProductDto, actorId: string, session?: ClientSession) {
     await this.categories.assertPair(dto.categoryId, dto.subcategoryId);
+    await this.assertVendor(dto.supplierId);
     const netMg = dto.netMg ?? dto.grossMg;
     if (netMg > dto.grossMg) throw new BadRequestException('netMg cannot exceed grossMg');
     const karat = dto.metal === 'GOLD' ? dto.karat : undefined;
@@ -48,13 +92,15 @@ export class ProductsService {
       if (!karat) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
       purityPct ??= karat === 22 ? 91.6 : karat === 18 ? 75 : 100;   // 24K = 100%, 22K = 91.6%, 18K = 75%
     } else if (purityPct === undefined) throw new BadRequestException('purityPct is required for silver and diamond');
-    const sku = (dto.sku ?? (await this.nextSku(dto.metal))).toUpperCase();
+    const sku = (dto.sku ?? (await this.nextSku(dto.metal, session))).toUpperCase();
     try {
-      return await this.model.create({
+      const [created] = await this.model.create([{
         ...dto, purityPct, karat, sku, netMg, shortName: dto.shortName ?? dto.name.slice(0, 16),
-        categoryId: new Types.ObjectId(dto.categoryId), subcategoryId: new Types.ObjectId(dto.subcategoryId),
+        categoryId: new Types.ObjectId(dto.categoryId), subcategoryId: dto.subcategoryId ? new Types.ObjectId(dto.subcategoryId) : undefined,
+        supplierId: dto.supplierId ? new Types.ObjectId(dto.supplierId) : undefined,
         qrPayload: QR_PREFIX + sku, createdBy: new Types.ObjectId(actorId),
-      });
+      }], { session });
+      return created;
     } catch (e: any) {
       if (e.code === 11000) throw new ConflictException('SKU already exists');
       throw e;
@@ -62,10 +108,13 @@ export class ProductsService {
   }
 
   async list(q: ProductQueryDto) {
-    const f: Record<string, unknown> = { active: q.active !== 'false' };
+    // everything a vendor supplied counts for his quality, also what is sold or switched off
+    const f: Record<string, unknown> = q.soldDirectly === 'true' ? { soldDirectly: true } : q.supplierId && !q.active ? {} : { active: q.active !== 'false' };
     if (q.metal) f.metal = q.metal;
     if (q.categoryId) f.categoryId = new Types.ObjectId(q.categoryId);
     if (q.subcategoryId) f.subcategoryId = new Types.ObjectId(q.subcategoryId);
+    if (q.supplierId) f.supplierId = new Types.ObjectId(q.supplierId);
+    if (q.soldDirectly === 'true' && q.noSource === 'true') f.origin = null;             // null finds a missing one too
     if (q.q) { const rx = new RegExp(escapeRegex(q.q), 'i'); f.$or = [{ name: rx }, { sku: rx }]; }
     const [items, total] = await Promise.all([
       this.model.find(f).sort({ name: 1 }).skip((q.page - 1) * q.limit).limit(q.limit),
@@ -94,24 +143,40 @@ export class ProductsService {
     const gross = rest.grossMg ?? cur.grossMg, net = rest.netMg ?? cur.netMg;
     if (net > gross) throw new BadRequestException('netMg cannot exceed grossMg');
     if ((rest.metal ?? cur.metal) === 'GOLD' && !(rest.karat ?? cur.karat)) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
-    if (rest.categoryId || rest.subcategoryId)
-      await this.categories.assertPair(rest.categoryId ?? String(cur.categoryId), rest.subcategoryId ?? String(cur.subcategoryId));
+    if (rest.categoryId || rest.subcategoryId) {
+      const sub = rest.subcategoryId !== undefined ? rest.subcategoryId : cur.subcategoryId ? String(cur.subcategoryId) : undefined;
+      await this.categories.assertPair(rest.categoryId ?? String(cur.categoryId), sub ?? undefined);
+    }
+    await this.assertVendor(rest.supplierId);
     return this.model.findByIdAndUpdate(id, { $set: rest }, { new: true });
   }
 
   qrPng(p: Product) { return QRCode.toBuffer(p.qrPayload, { margin: 1, width: 300 }); }
 
   async addImage(id: string, file?: Express.Multer.File) {
-    if (!file) throw new BadRequestException('file is required');
-    const ext = detectImage(file.buffer);
-    if (!ext) throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
     const p = await this.findOne(id);
     if (p.images.length >= MAX_IMAGES) throw new BadRequestException(`Maximum ${MAX_IMAGES} images per product`);
-    const name = `${randomBytes(16).toString('hex')}.${ext}`;
-    await mkdir(env.UPLOAD_DIR, { recursive: true });
-    await writeFile(join(env.UPLOAD_DIR, name), file.buffer);
-    p.images.push(`/api/v1/uploads/${name}`);
+    p.images.push(await savePhoto(file));
     return p.save();
+  }
+
+  /** Deletes the file of a photo that was taken off a product, unless a bill shows it: a bill can be printed again years later. */
+  private async dropFile(url: string) {
+    const onABill = await Promise.resolve().then(() => this.conn.collection('invoices').findOne({ 'lines.photo': url }, { projection: { _id: 1 } })).catch(() => true);
+    if (!onABill) await deletePhoto(url);
+  }
+
+  /**
+   * Puts photos first, in this order (the first one is the main photo), and deletes those in `remove`. A photo that is in neither list stays, after the
+   * others: it may have been added on another device a moment ago. Sending the same request again changes nothing.
+   */
+  async setImages(id: string, order: string[], remove: string[] = []) {
+    const p = await this.findOne(id), gone = p.images.filter(i => remove.includes(i)), kept = p.images.filter(i => !gone.includes(i));
+    const first = [...new Set(order)].filter(i => kept.includes(i));
+    p.images = [...first, ...kept.filter(i => !first.includes(i))];
+    await p.save();
+    for (const url of gone) await this.dropFile(url);
+    return p;
   }
 
   async removeImage(id: string, file: string) {
@@ -120,7 +185,7 @@ export class ProductsService {
     if (!p.images.includes(url)) throw new NotFoundException('Image not found on product');
     p.images = p.images.filter(i => i !== url);
     await p.save();
-    await unlink(join(env.UPLOAD_DIR, file)).catch(() => undefined);
+    await this.dropFile(url);
     return p;
   }
 }

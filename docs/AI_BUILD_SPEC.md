@@ -85,7 +85,7 @@ ajay-erp/
 | Void/credit-note invoice | ✔ | ✔ (reason required) | ✘ |
 | Product CRUD | ✔ | ✔ | read |
 | Stock transfer create | ✔ | ✔ | ✘ |
-| Transfer approve | ✔ | ✔ (source branch) | ✘ |
+| Transfer accept / reject | ✔ | ✔ (receiving branch) | ✘ |
 | Dairy create/collect | ✔ | ✔ | collect only |
 | Dairy adjustment edit | ✔ | ✘ | ✘ |
 | Suppliers/purchases | ✔ | ✔ | ✘ |
@@ -100,12 +100,12 @@ Implement as `@Roles()` + `@RequirePermission('invoice.finalize')` with a permis
 - **Branch**: `code`(unique), `name`, `address`, `gstin`, `state`, `invoicePrefix`, `invoiceSeq`(int), `printer{tagSize:'40x25'|'50x25', connection:'usb'|'bluetooth'|'agent', deviceName}`, `active`.
 - **User**: `name`, `mobile`(unique), `passwordHash`, `role`, `branchIds[]`, `active`, `lastLoginAt`.
 - **Category / Subcategory**: `name`, `parentId?`, `order`. Index unique name per parent.
-- **Product**: `name`, `shortName`, `sku`(unique), `categoryId`, `subcategoryId`, `metal:'GOLD'|'SILVER'|'DIAMOND'`, `karat` (GOLD only: 22|18 — picks the rate), `purityPct` (informational), `stoneValuePaise`, `grossMg`, `netMg`, `makingType:'PER_GRAM'|'FLAT'|'PERCENT'`, `makingValue`, `images[]`, `qrPayload`, `hsn`('7113'), `active`. Index: text on name/sku.
+- **Product**: `name`, `shortName`, `sku`(unique), `categoryId`, `subcategoryId?`, `metal:'GOLD'|'SILVER'|'DIAMOND'`, `karat` (GOLD only: 22|18 — picks the rate), `purityPct` (informational), `stoneValuePaise`, `grossMg`, `netMg`, `makingType:'PER_GRAM'|'FLAT'|'PERCENT'`, `makingValue`, `images[]`, `qrPayload`, `hsn`('7113'), `active`. Index: text on name/sku.
 - **BranchStock**: `productId`, `branchId`, `qty`, unique(productId,branchId). Updated only by StockMovement service.
 - **StockMovement**: `productId`, `branchId`, `type:'PURCHASE'|'SALE'|'TRANSFER_OUT'|'TRANSFER_IN'|'ADJUST'|'RETURN'`, `qty`(+/-), `refType`, `refId`, `at`.
 - **Rate**: `metal`, `karat` (GOLD: 22|18; SILVER: none), `kind` SALE|EXCHANGE, `ratePerGramPaise` (per gram of that grade), `reason`, `setBy`. Current = latest per grade.
 - **Customer**: `name`, `mobile`(unique), `address`, `remarks`, `gstin?`, `dueBalancePaise`.
-- **Invoice**: `branchId`, `number`("RNC1-2526-000123"), `status:'DRAFT'|'FINAL'|'CANCELLED'`, `locked`, `customerId`, `lines[{productId,name,sku,hsn,grossMg,purityPct,metalValuePaise,makingPaise}]`, `totals`(output of `calculate`), `payments[{mode:'CASH'|'UPI'|'CARD',amountPaise,ref}]`, `exchangeIds[]`, `dairyLedgerId?`, `remarks`, `finalizedAt`, `contentHash`, `clientUuid`(unique, offline idempotency), `creditNoteOf?`.
+- **Invoice**: `branchId`, `number`("RNC1-2526-000123"), `status:'DRAFT'|'FINAL'|'CANCELLED'`, `locked`, `customerId`, `lines[{productId,name,sku,hsn,grossMg,purityPct,metalValuePaise,makingPaise}]`, `totals`(output of `calculate`), `payments[{mode:'CASH'|'UPI'|'CARD'|'BANK',amountPaise,ref}]`, `exchangeIds[]`, `dairyLedgerId?`, `remarks`, `finalizedAt`, `contentHash`, `clientUuid`(unique, offline idempotency), `creditNoteOf?`.
 - **Exchange** (internal only): `invoiceId`, `branchId`, `items[{metal,grossMg,lessMg,netMg,purityPct,fineMg,ratePerGramPaise,valuePaise,remarks}]`, `totals{gold/silver NetMg,FineMg,ValuePaise}`, `editHistory[]` (draft edits); immutable, `editHistory[]`.
 - **RawInventory**: `branchId`, `metal`, `netMg`, `fineMg`; movements via `RawMovement{type:'EXCHANGE_IN'|'MELT_OUT'|'ADJUST', ...}`.
 - **DairyScheme**: `customerId`, `branchId`, `start`, `monthlyPaise`, `durationMonths:6|11|12`, `type:'NORMAL'|'BONUS'`, `bonusInstallments`, `status:'ACTIVE'|'COMPLETED'|'MATURED_SHORTFALL'|'REDEEMED'|'CLOSED'`, `schemeNo`.
@@ -127,7 +127,7 @@ Implement as `@Roles()` + `@RequirePermission('invoice.finalize')` with a permis
 - **exchange** (internal): `POST /exchange/preview`, edits only on drafts; `GET /exchange?branchId` (OWNER/ADMIN)
 - **dairy**: `POST /dairy/schemes`, `GET /dairy/schemes/:id` (status via engine), `POST /dairy/schemes/:id/payments`, `GET /dairy/customer/:id/balance`, `POST /dairy/adjustments` (ADMIN), `GET /dairy/receipts/:no/pdf`
 - **customers / suppliers / purchases**: CRUD + `/ledger`
-- **transfers**: `POST`, `POST /:id/approve|reject|dispatch|receive`
+- **transfers**: `POST`, `GET /branches` (names only), `POST /:id/accept|reject|cancel` · **products/:id/source**: `GET`, `POST`
 - **reports**: `/reports/{sales,branch-comparison,old-gold,old-silver,dairy-collection,stock-movement,customer-ledger,supplier-ledger}?from&to&branchId&format=json|csv|pdf`
 - **dashboard**: `GET /dashboard/head-office` (ADMIN)
 - **print**: `POST /print/tag` → ESC/POS bytes (base64) for given product(s), qty, branch printer config
@@ -139,7 +139,7 @@ Error format: `{statusCode, code, message, details}`.
 
 ## 8. State machines
 - **Invoice**: `DRAFT → FINAL (locked) → (credit note creates new FINAL linked)`; `DRAFT → CANCELLED`. FINAL transaction: re-run `calculate` server-side → verify rate snapshot → deduct stock → add RawInventory → debit DairyLedger → allocate number → compute `contentHash` → set `locked`.
-- **Transfer**: `PENDING → APPROVED → IN_TRANSIT → RECEIVED`; or `PENDING → REJECTED`. Stock leaves source at DISPATCH, enters destination at RECEIVE.
+- **Transfer**: `IN_TRANSIT → RECEIVED | REJECTED | CANCELLED`. The sending branch creates it (stock leaves at once); the receiving branch accepts (stock enters) or rejects with a reason (stock goes back); the sender can take it back before that. `PENDING`/`APPROVED` only exist on transfers from before December 2026, and `PENDING` on a request to confirm a piece that was already sold (`forItem`).
 - **Dairy**: derived by `dairyStatus()`; `REDEEMED` set when ledger fully consumed/closed.
 
 ## 9. Engines
@@ -213,14 +213,15 @@ Compose services: `mongo` (replica-set init script), `api` (multi-stage build, n
 7. Dairy: instalments are whole multiples of the monthly amount; the balance can be used on a bill at any time during the tenure by the same customer at any branch, but using it before the scheme is complete cancels the bonus (cashier must confirm); bonus is credited only when all instalments are paid and no early use happened; invoices that used dairy or old metal cannot be auto-credited (manual process). Dairy cash deposits count toward the same-day ₹2 lakh cash limit.
 8. Customer accounts are separate ledgers: ADVANCE, DUE, DAIRY, PURCHASES (derived), EXCHANGES (internal). Due arises only from an owner/admin credit sale; advance is applied as a payment source (not a price change).
 9. PDFs are generated server-side from the whitelisted customer view only. ₹ needs Noto Sans installed (Docker: fonts-noto-core), else PDFs show "Rs.". Tag printing returns printer-ready bytes (ESC/POS or TSPL per branch); transport (WebUSB/Bluetooth/agent) is a frontend concern.
-10. Two invoice types are decided by the BRANCH: GST-registered branch → GST tax invoice only; unregistered branch (no GSTIN) → bill of supply only (no GST, own BS series, titled "BILL OF SUPPLY"). No per-bill GST choice exists in the API; only the admin changes registration (audited); reports keep the two separate.
-11. Suppliers are settled in CASH and FINE gold/silver (three separate balances); fine weight = net × purity % (24K 100%, 22K 91.6%, 18K 75%); cash ↔ fine conversions use the admin-set 24K gold / silver MARKET rate (kind MARKET); balances can go negative (= advance). Transfers: stock leaves the source at dispatch and enters the destination at receipt; full-quantity receipt only (shortages via manual adjustment).
+10. Two invoice types: in a GST-registered branch any user who bills chooses per bill (`taxMode` GST, the default, or NON_GST); an unregistered branch (no GSTIN) makes bills of supply only (no GST, own BS series, titled "BILL OF SUPPLY"); only the admin changes registration (audited); reports keep the two separate.
+11. Suppliers are settled in CASH and FINE gold/silver (three separate balances); fine weight = net × purity % (24K 100%, 22K 91.6%, 18K 75%); cash ↔ fine conversions use the admin-set 24K gold / silver MARKET rate (kind MARKET); balances can go negative (= advance). Transfers: stock leaves the source when they are sent and enters the destination when they are accepted; full-quantity only (shortages via manual adjustment).
 12. Offline sync: provisional receipts on the device, official numbers at sync; sales re-priced with the rates of the sale time and sent to review on mismatch; oversell allowed and flagged; masters last-write-wins on the server (devices never push master edits). See docs/SYNC_PROTOCOL.md.
 6. Thermal tags use a local print agent or WebUSB; browser Bluetooth is best-effort.
-13. Cash limit (Income Tax Sec 269ST): cash received from one customer on one day — bill payments, dairy instalments, advances and dues together — may not reach ₹2,00,000 (the law says “₹2,00,000 or more”); the server refuses the payment that would take the day's total to that figure. Confirm the rule with your CA.
+13. No limit and no warning on cash received (decided by the shop with its CA). Staff discount limit per branch: `Branch.staffDiscount { maxPct, maxPaise }`, set by the admin or the branch's owner (`PUT /branches/:id/staff-discount`, admin for all: `PUT /branches/staff-discount`).
 14. Rounding: every bill's net payable is rounded to the nearest whole rupee (50 paise rounds up) and the difference is its own Round Off line; all stored money is integer paise, weights integer milligrams.
-15a. Paper: bills/invoices/credit notes default to A4 and receipts to A5, per branch (`invoicePaper`, `receiptPaper`); any PDF endpoint takes `?size=A4|A5` to override for one print. Same content on both sizes.
+15a. Paper: bills/invoices/credit notes default to A4 and receipts to A5, per branch (`invoicePaper`, `receiptPaper`); any PDF endpoint takes `?size=A4|A5|80MM` to override for one print. Same facts on every paper.
 15. QR only (no barcode): a tag's QR holds `AJ:<SKU>`; the search parameter is `code`. Tags show the short name, SKU, karat/purity, gross and net weight and the branch.
 16. Bills are sealed: a SHA-256 hash of the finished bill is checked every time a PDF is made and by *Check integrity* on the bill page. A finished bill is never edited; mistakes are fixed with a credit note.
 17. Public catalog data comes from a fixed list of fields (no prices, making, costs or exact quantities) and is rate-limited.
-18. Open questions, unanswered: (a) wastage percentage on supplier work — not implemented; (b) Hindi labels — the UI is English only, fonts and layout are ready for it.
+18. Decided: (a) supplier wastage on purchases is **not** calculated, left out for now (December 2026); (b) Hindi labels are not required.
+19. Returns: priced from the bill (`packages/shared/src/returns.ts`), whole or part, several per bill; all credit notes add up to the bill to the paisa. Settlement: unpaid part of that bill first, then money or advance; used points come back as points; old metal is never returned as metal.

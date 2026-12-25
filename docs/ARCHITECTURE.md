@@ -19,7 +19,7 @@
 - **exchanges**: invoiceId, items[], rate snapshot → feeds **rawInventory** (metal, purity, netMg)
 - **rates**: metal, ratePerGramPaise, setBy, at (admin only, every change audited)
 - **dairySchemes / dairyPayments / dairyLedger**: per dairy.engine; ledger debits link invoiceId
-- **customers, suppliers, purchases, supplierPayments, transfers** (PENDING→APPROVED→RECEIVED)
+- **customers, suppliers, purchases, supplierPayments, transfers** (IN_TRANSIT→RECEIVED / REJECTED / CANCELLED)
 - **auditLogs**: actor, action, entity, before, after, ip, at (append-only)
 
 ## Key rules

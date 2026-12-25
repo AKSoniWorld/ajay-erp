@@ -1,7 +1,7 @@
 import { hasPermission } from '@ajay/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -10,16 +10,23 @@ import { useActiveBranch, useBranches } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { num } from '@/features/pos/types';
+import { HuidPanel, HuidText, readHuids } from '@/features/huid/Huid';
+import { UnsureEntry } from '@/components/ui/UnsureEntry';
+import { photoForm } from '@/lib/photo';
+import { newId } from '@/offline/db';
+import { useSaveOnce } from '@/offline/saveOnce';
+import { VendorField } from '@/features/suppliers/VendorField';
+import { ItemSource } from './ItemSource';
 import { TagDialog } from './TagDialog';
 
-const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '' };
+const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', supplierId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false, description: '' };
 type F = typeof blank;
 const mg = (s: string) => Math.round(num(s) * 1000);
 
 export function ProductForm() {
   const { id } = useParams(), [sp] = useSearchParams(), nav = useNavigate(), qc = useQueryClient();
   const role = useAuth(s => s.user!.role), branch = useActiveBranch(), { data: branches } = useBranches();
-  const canWrite = hasPermission(role, 'product.write'), canStock = hasPermission(role, 'inventory.write');
+  const canWrite = hasPermission(role, 'product.write'), canStock = hasPermission(role, 'inventory.write'), canVendor = hasPermission(role, 'supplier.manage');
   
   const [f, setF] = useState<F>(blank), [qr, setQr] = useState(''), [tag, setTag] = useState(false), [err, setErr] = useState('');
   const [showNewCategory, setShowNewCategory] = useState(false);
@@ -48,7 +55,6 @@ export function ProductForm() {
   },
   onError: e => setErr((e as Error).message),
 });
-
 const addSubcategory = useMutation({
   mutationFn: () => api<any>('/subcategories', {
     method: 'POST',
@@ -69,46 +75,55 @@ const addSubcategory = useMutation({
   },
   onError: e => setErr((e as Error).message),
 });
-
   const product = useQuery({ queryKey: ['product', id], queryFn: () => api(`/products/${id}`), enabled: !!id });
   const p = product.data;
+  const loaded = useRef<{ id?: string; f: F }>({ f });
   useEffect(() => {
     if (!p) return;
-    setF({ name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId, metal: p.metal, karat: String(p.karat ?? 22),
+    const now: F = { name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId ?? '', supplierId: p.supplierId ?? '', metal: p.metal, karat: String(p.karat ?? 22),
       purity: String(p.purityPct ?? 92.5), gross: String(p.grossMg / 1000), net: String(p.netMg / 1000), makingType: p.makingType,
-      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '' });
+      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired, description: p.description ?? '' };
+    // the product is read again after stock or a photo is added: what is being typed in the other fields must survive that
+    const was = loaded.current; loaded.current = { id, f: now };
+    setF(x => was.id === id ? { ...now, ...Object.fromEntries(Object.entries(x).filter(([k, v]) => v !== was.f[k as keyof F])) } : now);
     QRCode.toDataURL(p.qrPayload, { margin: 1, width: 180, errorCorrectionLevel: 'M' }).then(setQr);
   }, [p]);
 
   const subs = cats.data?.find(c => c._id === f.categoryId)?.children ?? [];
   const body = () => ({
-    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), categoryId: f.categoryId, subcategoryId: f.subcategoryId, metal: f.metal,
+    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), ...(canVendor && (f.supplierId ? { supplierId: f.supplierId } : id ? { supplierId: null } : {})), metal: f.metal,
     ...(f.metal === 'GOLD' ? { karat: Number(f.karat) } : { purityPct: num(f.purity) }),
-    grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross), makingType: f.makingType,
-    makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),   // % → basis points, ₹ → paise
-    stoneValuePaise: rupeesToPaise(num(f.stone)), ...(f.hsn && { hsn: f.hsn }),
+        grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross),
+    ...(f.making.trim() !== '' ? {
+      makingType: f.makingType,
+      makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),
+    } : {}),
+    stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn && { hsn: f.hsn }), description: f.description.trim(),
   });
-  const valid = f.name.trim().length >= 2 && f.categoryId && f.subcategoryId && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross)) && f.making !== '';
-
+  const hasCategory = !!cats.data?.some(c => c._id === f.categoryId);          // an item that was sold directly on a bill has none yet
+  const valid = f.name.trim().length >= 2 && hasCategory && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
+  const [requestId] = useState(newId), [huidText, setHuidText] = useState('');
+  const huids = f.huidRequired && f.metal !== 'DIAMOND' ? readHuids(huidText) : { list: [], bad: [], twice: [] };
+  const pieces = f.openingQty === '' ? Math.max(1, huids.list.length) : Number(f.openingQty);                  // left empty: one piece, or one per HUID
+  const huidsOk = !!id || (!huids.bad.length && !huids.twice.length && huids.list.length <= pieces);
   const save = useMutation({
     mutationFn: async () => {
       setErr('');
       if (id) return api(`/products/${id}`, { method: 'PATCH', body: body() });
-      const created = await api('/products', { body: body() });
-      if (canStock && branch && Number(f.openingQty) > 0) await api('/inventory/adjust', { body: { productId: created._id, branchId: branch._id, qty: Number(f.openingQty), type: 'OPENING' } });
-      return created;
+      // one step on the server: the product, its pieces and their HUIDs. Pressed again after a lost connection it is still one product.
+      return api('/products', { body: { ...body(), requestId, ...(canStock && branch && { branchId: branch._id, openingQty: pieces, ...(huids.list.length && { huids: huids.list }) }) } });
     },
     onSuccess: r => { qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['product', id] }); if (!id) nav(`/products/${r._id}?new=1`); },
     onError: e => setErr((e as Error).message),
   });
   const upload = useMutation({
     mutationFn: async (file: File) => {
-      if (file.size > 3 * 1024 * 1024) throw new Error('The photo is larger than 3 MB.');
-      const fd = new FormData(); fd.append('file', file); return api(`/products/${id}/images`, { body: fd });
+      return api(`/products/${id}/images`, { body: await photoForm(file) });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }), onError: e => setErr((e as Error).message),
   });
   const removeImg = useMutation({ mutationFn: (url: string) => api(`/products/${id}/images/${url.split('/').pop()}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }) });
+  const orderImg = useMutation({ mutationFn: (images: string[]) => api(`/products/${id}/images`, { method: 'PUT', body: { images } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }), onError: e => setErr((e as Error).message) });
   const setActive = useMutation({ mutationFn: (active: boolean) => api(`/products/${id}`, { method: 'PATCH', body: { active } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product', id] }) });
 
   const dis = !canWrite;
@@ -121,6 +136,8 @@ const addSubcategory = useMutation({
         <div className="mt-4 flex items-center justify-between rounded-lg border border-gold bg-gold-wash p-4 text-sm">
           <span>Saved as <b>{p.sku}</b>. Print its QR tag so it can be scanned at the counter.</span><Button variant="primary" onClick={() => setTag(true)}>Print tag</Button>
         </div>)}
+
+      {p?.soldDirectly && canVendor && <ItemSource key={p._id} product={p} onChanged={() => { for (const k of ['product', 'products']) qc.invalidateQueries({ queryKey: [k] }); }} />}
 
       <form className="mt-6 grid gap-5 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
         <Field label="Name"><Input disabled={dis} value={f.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Gold Chain 22K" autoFocus={!id} /></Field>
@@ -177,14 +194,14 @@ const addSubcategory = useMutation({
 </div>
 
 <div>
-  <Field label="Subcategory">
+  <Field label="Subcategory (optional)">
     <select
       disabled={dis || !f.categoryId}
       className={inputCls}
       value={f.subcategoryId}
       onChange={e => set('subcategoryId', e.target.value)}
     >
-      <option value="">Choose…</option>
+      <option value="">None</option>
       {subs.map((c: any) => (
         <option key={c._id} value={c._id}>{c.name}</option>
       ))}
@@ -222,23 +239,30 @@ const addSubcategory = useMutation({
     </div>
   )}
 </div>
+        {canVendor && <VendorField disabled={dis} value={f.supplierId} onChange={v => set('supplierId', v)} hint="Who made or supplied it, in case of a quality problem. Sales staff do not see it." />}
         <Field label="Metal"><select disabled={dis} className={inputCls} value={f.metal} onChange={e => set('metal', e.target.value)}><option value="GOLD">Gold</option><option value="SILVER">Silver</option><option value="DIAMOND">Diamond</option></select></Field>
         {f.metal === 'GOLD'
           ? <Field label="Karat" hint="Decides which gold rate prices this piece"><select disabled={dis} className={inputCls} value={f.karat} onChange={e => set('karat', e.target.value)}><option value="24">24K (100%)</option><option value="22">22K (91.6%)</option><option value="18">18K (75%)</option></select></Field>
           : <Field label="Purity %" hint="Shown on the tag and bill"><Input disabled={dis} inputMode="decimal" value={f.purity} onChange={e => set('purity', e.target.value)} /></Field>}
+        {f.metal !== 'DIAMOND' && <div className="col-span-full space-y-3">
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" disabled={dis} checked={f.huidRequired} onChange={e => setF(x => ({ ...x, huidRequired: e.target.checked }))} /><span>This item has a HUID<span className="block text-xs text-muted">Tick it to enter the HUID numbers. HUID is then compulsory on the bill: the item cannot be sold without choosing the HUID of each piece.</span></span></label>
+          {f.huidRequired && (!id ? canStock && branch && <HuidText value={huidText} onChange={setHuidText} label={`HUID number${pieces === 1 ? '' : 's'} (${huids.list.length} of ${pieces})`} hint="One 6-character number per piece, separated by space, comma or new line. You can also add them later on this page." />
+            : p && branch && <div className="rounded-lg border border-line p-3"><HuidPanel product={p} branchId={branch._id} canWrite={canStock} /></div>)}
+        </div>}
         <Field label="Gross weight (g)"><Input disabled={dis} inputMode="decimal" value={f.gross} onChange={e => set('gross', e.target.value)} /></Field>
         <Field label="Net metal weight (g)" hint="Weight without stones. Leave empty if the same as gross." error={f.net && mg(f.net) > mg(f.gross) ? 'Net cannot be more than gross' : undefined}><Input disabled={dis} inputMode="decimal" value={f.net} onChange={e => set('net', e.target.value)} /></Field>
-        <Field label="Making charge is">
+        <Field label="Making charge (Optional)">
           <select disabled={dis} className={inputCls} value={f.makingType} onChange={e => set('makingType', e.target.value)}>
             <option value="PER_GRAM">₹ per gram of net weight</option><option value="FLAT">A fixed ₹ amount per piece</option><option value="PERCENT">% of the metal value</option></select></Field>
         <Field label={f.makingType === 'PERCENT' ? 'Making (%)' : f.makingType === 'PER_GRAM' ? 'Making (₹ per gram)' : 'Making (₹)'}><Input disabled={dis} inputMode="decimal" value={f.making} onChange={e => set('making', e.target.value)} /></Field>
         <Field label="Stone / diamond value (₹)" hint="Added to the bill as it is"><Input disabled={dis} inputMode="decimal" value={f.stone} onChange={e => set('stone', e.target.value)} placeholder="0" /></Field>
         <Field label="HSN code" hint="Leave empty for 7113 (jewellery)"><Input disabled={dis} value={f.hsn} onChange={e => set('hsn', e.target.value)} maxLength={8} /></Field>
-        {!id && canStock && <Field label={`Opening stock at ${branch?.name ?? 'this branch'}`} hint="How many pieces are in the shop now"><Input inputMode="numeric" value={f.openingQty} onChange={e => set('openingQty', e.target.value.replace(/\D/g, ''))} placeholder="0" /></Field>}
+        <Field label="Description" hint="Shown in the phone app"><Input disabled={dis} value={f.description} onChange={e => set('description', e.target.value)} maxLength={1000} /></Field>
+        {!id && canStock && <Field label={`Opening stock at ${branch?.name ?? 'this branch'}`} hint="Left empty: 1 piece. Type 0 if none is in the shop yet." error={huids.list.length > pieces ? `${huids.list.length} HUID numbers for ${pieces} piece(s)` : undefined}><Input inputMode="numeric" value={f.openingQty} onChange={e => set('openingQty', e.target.value.replace(/\D/g, ''))} placeholder={String(pieces)} /></Field>}
 
         <div className="sm:col-span-2">
           {err && <p className="mb-3 text-sm text-danger" role="alert">{err}</p>}
-          {canWrite && <Button type="submit" variant="primary" disabled={!valid} busy={save.isPending}>{id ? 'Save changes' : 'Add product'}</Button>}
+          {canWrite && <Button type="submit" variant="primary" disabled={!valid || !huidsOk} busy={save.isPending}>{id ? 'Save changes' : 'Add product'}</Button>}
         </div>
       </form>
 
@@ -253,17 +277,21 @@ const addSubcategory = useMutation({
           <section>
             <h2 className="font-medium">Photos</h2>
             <div className="mt-2 flex flex-wrap gap-3">
-              {p.images?.map((u: string) => (
+              {p.images?.map((u: string, at: number) => (
                 <div key={u} className="relative"><img src={u} alt="" className="h-24 w-24 rounded object-cover" />
-                  {canWrite && <button onClick={() => removeImg.mutate(u)} aria-label="Remove photo" className="absolute right-1 top-1 rounded bg-black/70 px-1.5 text-xs text-white">✕</button>}</div>))}
+                  {canWrite && <button onClick={() => removeImg.mutate(u)} aria-label="Remove photo" className="absolute right-1 top-1 rounded bg-black/70 px-1.5 text-xs text-white">✕</button>}
+                  {canWrite && at > 0 ? <button onClick={() => orderImg.mutate([u])} disabled={orderImg.isPending} className="absolute inset-x-0 bottom-0 rounded-b bg-black/70 py-0.5 text-xs text-white">Make main photo</button>
+                    : at === 0 && p.images.length > 1 && <span className="absolute inset-x-0 bottom-0 rounded-b bg-black/70 py-0.5 text-center text-xs text-white">Main photo</span>}</div>))}
               {canWrite && (p.images?.length ?? 0) < 8 && (
                 <label className="flex h-24 w-24 cursor-pointer items-center justify-center rounded border border-dashed border-line text-center text-xs text-muted hover:border-gold">
                   {upload.isPending ? 'Uploading…' : 'Add photo'}
                   <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e => { const file = e.target.files?.[0]; if (file) upload.mutate(file); e.target.value = ''; }} /></label>)}
             </div>
+            {p.soldDirectly && !hasCategory && cats.data && <p className="mt-4 rounded border border-warn bg-gold-wash p-3 text-sm text-warn">This item was typed on a bill and has no category yet. Choose one above and save, so that it can be found in the lists.</p>}
             <h2 className="mt-6 font-medium">In stock</h2>
             <ul className="mt-2 text-sm">{(p.availability ?? []).length === 0 ? <li className="text-muted">Not in stock at any branch.</li>
               : p.availability.map((a: any) => <li key={a.branchId} className="flex justify-between border-b border-line py-1"><span>{branches?.find(b => b._id === a.branchId)?.name ?? 'Branch'}</span><span className="num">{a.qty}</span></li>)}</ul>
+            {canStock && branch && <AddStock key={p._id} product={p} branch={branch} onDone={() => { for (const k of ['product', 'products', 'stock', 'moves', 'huid', 'stock-summary']) qc.invalidateQueries({ queryKey: [k] }); }} />}
             {canWrite && <button className="mt-6 text-sm text-muted underline" onClick={() => { if (window.confirm(p.active === false ? 'Make this product active again?' : 'Hide this product from billing and the catalog?')) setActive.mutate(p.active === false); }}>
               {p.active === false ? 'Make active again' : 'Deactivate this product'}</button>}
           </section>
@@ -271,4 +299,21 @@ const addSubcategory = useMutation({
       {tag && p && <TagDialog initial={[{ productId: p._id, name: p.name, sku: p.sku, copies: 1 }]} onClose={() => setTag(false)} />}
     </div>
   );
+}
+
+/** More pieces of this product arrived: how many, and their HUIDs. A wrong count is corrected on the Stock page, with a reason. */
+function AddStock({ product, branch, onDone }: { product: any; branch: { _id: string; name: string }; onDone: () => void }) {
+  const [qty, setQty] = useState(''), [text, setText] = useState(''), [saved, setSaved] = useState(''), n = Number(qty) || 0, { list, bad, twice } = readHuids(product.huidRequired ? text : '');
+  const m = useSaveOnce({ path: '/inventory/adjust', key: `/stock-add:${branch._id}:${product._id}`, body: () => ({ productId: product._id, branchId: branch._id, qty: n, type: 'ADJUST', note: 'Added on the product page', ...(list.length && { huids: list }) }),
+    text: () => `${n} more piece(s) of ${product.name} at ${branch.name}`, onSuccess: () => { setSaved(n ? `${n} added.` : 'Added.'); setQty(''); setText(''); onDone(); } });
+  if (m.unsure) return <div className="mt-3 rounded border border-line p-3"><UnsureEntry u={m.unsure} /></div>;
+  return (
+    <div className="mt-3 space-y-3 rounded-lg border border-line p-3">
+      <div className="flex items-end gap-2"><div className="flex-1"><Field label={`Add pieces at ${branch.name}`}><Input inputMode="numeric" value={qty} onChange={e => { setQty(e.target.value.replace(/\D/g, '')); setSaved(''); }} placeholder="How many" /></Field></div>
+        <Button type="button" variant="primary" className="whitespace-nowrap" busy={m.isPending} disabled={n < 1 || bad.length > 0 || twice.length > 0 || list.length > n} onClick={() => m.mutate()}>Add to stock</Button></div>
+      {product.huidRequired && n > 0 && <HuidText value={text} onChange={setText} label={`HUID number${n === 1 ? '' : 's'} (${list.length} of ${n})`} hint="One per new piece. You can also add them later." />}
+      {list.length > n && n > 0 && <p className="text-sm text-danger">{list.length} HUID numbers for {n} piece(s)</p>}
+      {m.error && <p className="text-sm text-danger" role="alert">{(m.error as Error).message}</p>}{saved && <p className="text-sm text-ok" role="status">{saved}</p>}
+      <p className="text-xs text-muted">Counted fewer than shown? Correct it on the <Link to="/stock" className="underline">Stock page</Link>, with the reason.</p>
+    </div>);
 }

@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
+import { Types } from 'mongoose';
 import { addMonths } from '../src/engines/dairy.engine';
 import { financialYearCode } from '../src/engines/numbering';
 
@@ -145,10 +146,10 @@ describe('Phase 5 – dairy adjustment on a bill', () => {
     expect(r.body).toMatchObject({ dairyAdjustment: 1_000_000, netPayable: BILL - 1_000_000 });
     expect(JSON.stringify(r.body)).not.toMatch(/schemeId|schemeNo|ledger|monthly|bonus|-DY-/i);
   });
-  it('invoices that used dairy cannot be auto-credited', async () => {
+  it('a return of a bill that used dairy savings must give back their value too', async () => {
     const r = await http().post(`/api/v1/pos/invoices/${invA}/credit-note`).set(auth(owner))
       .send({ reason: 'return', refunds: [{ mode: 'UPI', amountPaise: BILL - 1_000_000 }] }).expect(400);
-    expect(r.body.message).toMatch(/dairy/);
+    expect(r.body.message).toMatch(/They must be/);
   });
   it('two bills racing for the same balance: exactly one wins, nothing goes negative, loser rolls back fully', async () => {
     const stockBefore = await stockQty();
@@ -175,7 +176,7 @@ describe('Phase 5 – admin corrections and integrity', () => {
     expect(await getScheme(scheme)).toMatchObject({ balancePaise: 10_000, status: 'COMPLETED' });
   });
   it('ledger always reconciles with the balance, and is append-only', async () => {
-    const rows = await ledgerModel.find({ schemeId: scheme }).lean();
+    const rows = await ledgerModel.find({ schemeId: new Types.ObjectId(scheme) }).lean();
     const net = rows.reduce((a: number, e: any) => a + (e.direction === 'CREDIT' ? e.amountPaise : -e.amountPaise), 0);
     expect(net).toBe((await getScheme(scheme)).balancePaise);
     await expect(ledgerModel.updateOne({}, { amountPaise: 1 })).rejects.toThrow('append-only');

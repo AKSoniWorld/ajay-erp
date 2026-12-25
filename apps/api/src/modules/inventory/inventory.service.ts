@@ -2,12 +2,14 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { escapeRegex } from '../../common/dto/page-query.dto';
+import { saveOnce } from '../../common/utils/once';
 import { BranchesService } from '../branches/branches.service';
 import { Product } from '../catalog/product.schema';
+import { HuidService } from '../huid/huid.service';
 import { BranchStock, MovementType, StockMovement } from './stock.schema';
 
 const SIGN: Record<MovementType, 1 | -1 | 0> = {
-  OPENING: 1, PURCHASE: 1, SALE: -1, TRANSFER_OUT: -1, TRANSFER_IN: 1, RETURN: 1, ADJUST: 0,
+  OPENING: 1, PURCHASE: 1, SALE: -1, TRANSFER_OUT: -1, TRANSFER_IN: 1, RETURN: 1, ADJUST: 0, BULK_IN: 1,
 };
 const oid = (s: string) => new Types.ObjectId(s);
 
@@ -24,7 +26,7 @@ export class InventoryService {
     @InjectModel(StockMovement.name) private moves: Model<StockMovement>,
     @InjectModel(Product.name) private products: Model<Product>,
     @InjectConnection() private conn: Connection,
-    private branches: BranchesService,
+    private branches: BranchesService, private huid: HuidService,
   ) {}
 
   /**
@@ -61,10 +63,16 @@ export class InventoryService {
   }
 
   /** Manual opening stock / correction (inventory.write). */
-  async adjust(dto: { productId: string; branchId: string; qty: number; type: 'OPENING' | 'ADJUST'; note?: string }, actorId: string) {
+  async adjust(dto: { productId: string; branchId: string; qty: number; type: 'OPENING' | 'ADJUST'; note?: string; huids?: string[]; requestId?: string }, actorId: string) {
+    const { huids = [], ...entry } = dto;
+    if (huids.length > Math.max(0, dto.qty)) throw new BadRequestException(`${huids.length} HUIDs for ${Math.max(0, dto.qty)} new piece(s): enter one HUID per piece`);
     if (!(await this.products.exists({ _id: dto.productId }))) throw new NotFoundException('Product not found');
     await this.branches.assertAllExist([dto.branchId]);
-    return this.conn.transaction(session => this.move({ ...dto, refType: 'MANUAL', actorId }, session));
+    return saveOnce(this.conn, 'stock-adjust', dto, async session => {
+      const moved = await this.move({ ...entry, refType: 'MANUAL', actorId }, session);
+      if (huids.length) await this.huid.registerIn({ productId: dto.productId, branchId: dto.branchId, huids }, actorId, session);
+      return moved;
+    });
   }
 
   async stockList(scope: string[] | undefined, q: string | undefined, page: number, limit: number, branchId?: string) {
@@ -90,6 +98,9 @@ export class InventoryService {
     const rows = await this.stock.find({ branchId: oid(branchId), productId: { $in: productIds.map(oid) } }).lean();
     return new Map(rows.map(r => [String(r.productId), r.qty]));
   }
+
+  /** An item that was typed on a bill: the branch that sold it, how many pieces, and the bill. */
+  typedOnBill(productId: string, session?: ClientSession) { return this.moves.findOne({ productId: oid(productId), refType: 'INVOICE', type: 'OPENING' }).session(session ?? null).lean(); }
 
   availability(productId: string, scope?: string[]) {
     const q: Record<string, unknown> = { productId: oid(productId) };

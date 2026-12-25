@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
+import { Types } from 'mongoose';
 import { financialYearCode } from '../src/engines/numbering';
 
 let app: INestApplication, mongo: MongoMemoryReplSet, ledgerModel: any;
@@ -99,7 +100,7 @@ describe('Customer accounts – advance', () => {
     expect(st.items[1].kind).toBe('ADVANCE_RECEIPT');
     expect(await view(i1)).toMatchObject({ advanceAdjusted: 2_000_000, amountReceived: BILL - 2_000_000, balanceDue: 0, netPayable: BILL });
     expect((await http().post(`/api/v1/pos/invoices/${i1}/credit-note`).set(auth(owner))
-      .send({ reason: 'x', refunds: [{ mode: 'UPI', amountPaise: BILL }] }).expect(400)).body.message).toMatch(/advance/);
+      .send({ reason: 'advance test', refunds: [{ mode: 'UPI', amountPaise: BILL - 2_000_000 }] }).expect(400)).body.message).toMatch(/They must be/);     // the advance has to go back too
   });
 });
 
@@ -136,6 +137,15 @@ describe('Customer accounts – refunds, totals, internal records', () => {
     await http().post(`/api/v1/customers/${anita}/advance/refund`).set(auth(owner)).send({ ...body, amountPaise: 900_000 }).expect(400);
     expect((await http().post(`/api/v1/customers/${anita}/advance/refund`).set(auth(owner)).send(body).expect(201)).body.advancePaise).toBe(300_000);
   });
+  it('an advance sent twice with the same requestId is recorded once', async () => {
+    const before = (await account(staff)).advance.balancePaise, body = { branchId: branchA, amountPaise: 100_000, mode: 'CASH', requestId: 'adv-retry-1' };
+    const send = (b: any) => http().post(`/api/v1/customers/${anita}/advance`).set(auth(staff)).send(b);
+    const [a, b] = await Promise.all([send(body), send(body)]), c = await send(body).expect(201);          // two at the same moment, then one more
+    expect([a.status, b.status]).toEqual([201, 201]); expect(b.body.receiptNo).toBe(a.body.receiptNo); expect(c.body.receiptNo).toBe(a.body.receiptNo); expect(c.body.savedEarlierAt).toBeTruthy();
+    expect((await account(staff)).advance.balancePaise).toBe(before + 100_000);
+    expect((await send({ ...body, amountPaise: 200_000 }).expect(409)).body.code).toBe('ALREADY_SAVED');
+    await http().post(`/api/v1/customers/${anita}/advance/refund`).set(auth(owner)).send({ amountPaise: 100_000, mode: 'CASH', reason: 'undo the retry test' }).expect(201);
+  });
   it('total purchase includes the old-metal sale; exchange totals are hidden from staff', async () => {
     await http().post('/api/v1/rates').set(auth(admin)).send({ metal: 'GOLD', karat: 22, kind: 'EXCHANGE', ratePerGramPaise: 650_123, reason: 'test rate' });
     const id = (await draft({ exchanges: [{ metal: 'GOLD', grossMg: 10_500, lessMg: 500, purityPct: 91.6 }] }).expect(201)).body._id;
@@ -157,7 +167,7 @@ describe('Customer accounts – refunds, totals, internal records', () => {
   });
   it('every balance reconciles with its append-only statement', async () => {
     const a = await account(owner);
-    const net = async (account: string) => (await ledgerModel.find({ customerId: anita, account }).lean())
+    const net = async (account: string) => (await ledgerModel.find({ customerId: new Types.ObjectId(anita), account }).lean())
       .reduce((s: number, e: any) => s + e.delta, 0);
     expect(await net('ADVANCE')).toBe(a.advance.balancePaise);
     expect(await net('DUE')).toBe(a.due.balancePaise);

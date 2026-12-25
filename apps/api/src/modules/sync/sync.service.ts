@@ -1,4 +1,4 @@
-﻿import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -28,7 +28,7 @@ const errText = (e: any) => String(e?.response?.message ?? e?.message ?? e);
  *  PUSH: operations from a device, applied in order, each idempotent by clientUuid. A sale is re-priced with the rates in force
  *        when it was made; if that differs from what the customer was charged it is kept as a DRAFT and flagged NEEDS_REVIEW.
  *        Stock may go negative (flagged). Official invoice numbers are issued here; the device's provisional number is kept.
- *  PULL: per-collection incremental download of master data (products, customers, rates, stock, dairyÃ¢â‚¬Â¦).
+ *  PULL: per-collection incremental download of master data (products, customers, rates, stock, dairy…).
  *  Masters: last write wins on the server; devices never push master edits, so there is nothing to merge from them.
  */
 @Injectable()
@@ -88,13 +88,18 @@ export class SyncService {
     return inst;
   }
 
+  private saleTime(offlineAt: string) {
+    const at = new Date(offlineAt), now = Date.now();
+    if (at.getTime() > now + MAX_FUTURE_MS) throw new BadRequestException('The time on this entry is in the future — check the clock of the device');
+    if (at.getTime() < now - MAX_AGE_MS) throw new BadRequestException('This entry is older than 30 days — enter it by hand');
+    return at;
+  }
+
   private async applySale(user: AuthUser, deviceId: string, op: SyncOpDto): Promise<Outcome> {
     const dto = await this.check(OfflineSaleDto, op.payload);
     if (!hasPermission(user.role, 'invoice.create') || !hasPermission(user.role, 'invoice.finalize')) throw new ForbiddenException('Not allowed to sell');
     if (user.role !== 'ADMIN' && !user.branchIds.includes(dto.branchId)) throw new ForbiddenException('Branch access denied');
-    const asOf = new Date(dto.offlineAt), now = Date.now();
-    if (asOf.getTime() > now + MAX_FUTURE_MS) throw new BadRequestException('offlineAt is in the future Ã¢â‚¬â€ check the device clock');
-    if (asOf.getTime() < now - MAX_AGE_MS) throw new BadRequestException('offlineAt is older than 30 days Ã¢â‚¬â€ enter this sale manually');
+    const asOf = this.saleTime(dto.offlineAt);
 
     let customerId = dto.customerId;
     if (!customerId && dto.customer) customerId = String((await this.customers.upsertByMobile(dto.customer, user.id)).customer._id);
@@ -102,8 +107,8 @@ export class SyncService {
 
     // Re-price with the rates that were in force when the sale was made (not today's)
     const draft: any = await this.pos.createDraft({ branchId: dto.branchId, customerId, lines: dto.lines, exchanges: dto.exchanges,
-      dairy: dto.dairy, advancePaise: dto.advancePaise, discountPaise: dto.discountPaise, taxMode: dto.taxMode,
-      remarks: dto.remarks, clientUuid: op.clientUuid } as any, user, { asOf });
+      dairy: dto.dairy, advancePaise: dto.advancePaise, discountPaise: dto.discountPaise, taxMode: dto.taxMode, rateOverrides: dto.rateOverrides,
+      remarks: dto.remarks, printPhotos: dto.printPhotos, clientUuid: op.clientUuid } as any, user, { asOf, offline: { provisionalNo: dto.provisionalNo, deviceId } });
     const base = { invoiceId: String(draft._id), provisionalNo: dto.provisionalNo };
     if (draft.totals.finalPayable !== dto.clientTotals.finalPayable)
       return { status: 'NEEDS_REVIEW', result: base, error: `Price differs: the device charged ${dto.clientTotals.finalPayable} paise, the server prices this sale at ${draft.totals.finalPayable} paise (rates as of the sale time). The draft is kept for review.` };
@@ -119,8 +124,10 @@ export class SyncService {
   private async applyDairy(user: AuthUser, op: SyncOpDto): Promise<Outcome> {
     const dto = await this.check(OfflineDairyDto, op.payload);
     if (!hasPermission(user.role, 'dairy.collect')) throw new ForbiddenException('Not allowed to collect dairy payments');
-    const r: any = await this.dairy.collect(dto.schemeId, { amountPaise: dto.amountPaise, mode: dto.mode, ref: dto.ref }, user);   // branch access is checked inside
-    return { status: 'APPLIED', result: { receiptNo: r.receiptNo } };
+    const at = dto.offlineAt ? this.saleTime(dto.offlineAt) : undefined;
+    const r: any = await this.dairy.collect(dto.schemeId, { amountPaise: dto.amountPaise, mode: dto.mode, ref: dto.ref, requestId: op.clientUuid }, user,   // branch access is checked inside
+      at && { at, provisionalNo: dto.provisionalNo });
+    return { status: 'APPLIED', result: { receiptNo: r.receiptNo, ...(dto.provisionalNo && { provisionalNo: dto.provisionalNo }) } };
   }
 
   // ---------------- review queue ----------------
@@ -130,7 +137,35 @@ export class SyncService {
     else if (user.role !== 'ADMIN') f.branchId = { $in: user.branchIds.map(oid) };
     const [items, total] = await Promise.all([
       this.ops.find(f).sort({ createdAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit).lean(), this.ops.countDocuments(f)]);
-    return { items, total, page: q.page, limit: q.limit };
+    // who the customer is, what he paid and what the server makes of it, so the owner can decide without opening the bill
+    const sales = items.filter(i => i.type === 'SALE'), held = await this.pos.heldSummaries(sales.map(i => (i.result as any)?.invoiceId).filter(Boolean));
+    const names = await this.customers.names(sales.map(i => (i.payload as any)?.customerId).filter(id => id && Types.ObjectId.isValid(id)));
+    const schemes = await this.schemes.find({ _id: { $in: items.filter(i => i.type !== 'SALE').map(i => (i.payload as any)?.schemeId).filter(id => id && Types.ObjectId.isValid(id)).map(oid) } }).select('schemeNo customerId').lean();
+    const savers = await this.customers.names(schemes.map(s => s.customerId));
+    return { total, page: q.page, limit: q.limit, items: items.map(i => {
+      if (i.type !== 'SALE') {
+        const p: any = i.payload ?? {}, s = schemes.find(x => String(x._id) === String(p.schemeId));
+        return { ...i, dairy: { schemeId: p.schemeId, schemeNo: s?.schemeNo, customer: (s && savers.get(String(s.customerId))) ?? null, amountPaise: p.amountPaise, mode: p.mode, at: p.offlineAt, provisionalNo: p.provisionalNo } };
+      }
+      const p: any = i.payload ?? {};
+      return { ...i, sale: { customer: names.get(String(p.customerId)) ?? (p.customer ? { name: p.customer.name, mobile: p.customer.mobile } : null), paidPaise: p.clientTotals?.finalPayable,
+        payments: p.payments ?? [], at: p.offlineAt, taxMode: p.taxMode, bill: held.get(String((i.result as any)?.invoiceId)) ?? null } };
+    }) };
+  }
+
+  /** Finishes a held bill at the amount the customer paid when it was made. Pressing it twice gives the same bill. */
+  async finish(id: string, user: AuthUser) {
+    const op = await this.ops.findById(id);
+    if (!op || (user.role !== 'ADMIN' && !(op.branchId && user.branchIds.includes(String(op.branchId))))) throw new NotFoundException('Operation not found');
+    if (op.status === 'APPLIED') return this.view(op);
+    const invoiceId = (op.result as any)?.invoiceId;
+    if (op.type !== 'SALE' || op.status !== 'NEEDS_REVIEW' || !invoiceId) throw new BadRequestException('Only a bill that is kept as a draft can be finished here');
+    const dto = await this.check(OfflineSaleDto, op.payload), asOf = new Date(dto.offlineAt);
+    const inv: any = await this.pos.finishAsCharged(invoiceId, { payablePaise: dto.clientTotals.finalPayable, payments: dto.payments, allowDue: dto.allowDue, remarks: dto.remarks, asOf,
+      offline: { provisionalNo: dto.provisionalNo, deviceId: op.deviceId } }, user);
+    const upd = await this.ops.findOneAndUpdate({ _id: op._id }, { $set: { status: 'APPLIED', appliedAt: new Date(), resolvedBy: oid(user.id), resolvedAt: new Date(),
+      resolveNote: 'Finished at the price the customer paid', result: { ...(op.result as any), invoiceNumber: inv.number, negativeStock: !!inv.negativeStock } }, $unset: { error: 1 } }, { new: true });
+    return this.view(upd);
   }
 
   async resolve(id: string, note: string, user: AuthUser) {
@@ -149,7 +184,7 @@ export class SyncService {
     if (q.branchId && user.role !== 'ADMIN' && !user.branchIds.includes(q.branchId)) throw new ForbiddenException('Branch access denied');
     const serverTime = new Date();                                  // taken BEFORE reading, so nothing slips between pulls
     const since = q.since ? new Date(q.since) : new Date(0), limit = Math.min(q.limit ?? 500, 2000), page = limit + 1;
-    if (collection === 'rates') return { collection, items: [await this.rates.current()], hasMore: false, nextSince: serverTime, serverTime };
+    if (collection === 'rates') return { collection, items: [await this.rates.current(q.branchId)], hasMore: false, nextSince: serverTime, serverTime };   // the branch's own rates (override or head office)
     let items: any[];
     const f = { updatedAt: { $gte: since } };
     switch (collection) {

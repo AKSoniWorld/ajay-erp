@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { appendOnly } from '../../common/utils/append-only';
+import { PAY_MODES, PayMode } from '@ajay/shared';
 
 @Schema({ timestamps: true })
 export class DairyScheme {
@@ -26,12 +27,14 @@ export class DairyPayment {
   @Prop({ type: Types.ObjectId, required: true, index: true }) customerId: Types.ObjectId;
   @Prop({ type: Types.ObjectId, required: true }) branchId: Types.ObjectId;
   @Prop({ required: true }) amountPaise: number;
-  @Prop({ required: true, enum: ['CASH', 'UPI', 'CARD'] }) mode: 'CASH' | 'UPI' | 'CARD';
+  @Prop({ required: true, enum: PAY_MODES }) mode: PayMode;
   @Prop() ref?: string;
   @Prop({ required: true }) monthsCovered: number;
   @Prop({ required: true, unique: true }) receiptNo: string;
   @Prop() paidMonthsAfter: number;
   @Prop() paidPaiseAfter: number;
+  @Prop({ unique: true, sparse: true }) requestId?: string;   // retry guard
+  @Prop() provisionalNo?: string;                              // the slip given while offline
   @Prop({ type: Types.ObjectId }) collectedBy?: Types.ObjectId;
   at: Date; // BY AKS
 }
@@ -43,7 +46,7 @@ appendOnly(DairyPaymentSchema, 'DairyPayment');
 export class DairyLedger {
   @Prop({ type: Types.ObjectId, required: true, index: true }) schemeId: Types.ObjectId;
   @Prop({ required: true, enum: ['CREDIT', 'DEBIT'] }) direction: 'CREDIT' | 'DEBIT';
-  @Prop({ required: true, enum: ['PAYMENT', 'BONUS', 'INVOICE', 'MANUAL'] }) kind: 'PAYMENT' | 'BONUS' | 'INVOICE' | 'MANUAL';
+  @Prop({ required: true, enum: ['PAYMENT', 'BONUS', 'INVOICE', 'MANUAL', 'GOLD_CONVERSION', 'GOLD_REVERSAL'] }) kind: 'PAYMENT' | 'BONUS' | 'INVOICE' | 'MANUAL' | 'GOLD_CONVERSION' | 'GOLD_REVERSAL';
   @Prop({ required: true }) amountPaise: number; // always positive
   @Prop({ type: Types.ObjectId }) invoiceId?: Types.ObjectId;
   @Prop() invoiceNumber?: string;

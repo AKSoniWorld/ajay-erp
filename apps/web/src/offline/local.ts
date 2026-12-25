@@ -23,7 +23,8 @@ async function stockQty(branchId: string) {
   for (const s of await getAll('stock')) if (String(s.branchId) === branchId) m.set(String(s.productId), s.qty);
   return m;
 }
-const asItem = (p: any, qty: number): SearchItem => ({ _id: p._id, name: p.name, sku: p.sku, metal: p.metal, karat: p.karat, purityPct: p.purityPct, grossMg: p.grossMg, netMg: p.netMg, qty });
+const asItem = (p: any, qty: number): SearchItem => ({ _id: p._id, name: p.name, sku: p.sku, metal: p.metal, karat: p.karat, purityPct: p.purityPct, grossMg: p.grossMg, netMg: p.netMg, qty,
+  makingType: p.makingType, makingValue: p.makingValue, huidRequired: p.huidRequired, images: p.images });
 
 export async function localSearch(branchId: string, q: string): Promise<SearchItem[]> {
   const needle = q.trim().toLowerCase(), stock = await stockQty(branchId);
@@ -55,4 +56,20 @@ export async function applyLocalSale(branchId: string, lines: CartLine[], dairy:
   const schemes = await getAll('dairy');
   await putMany('dairy', dairy.flatMap(d => { const s = schemes.find(x => x._id === d.schemeId); return s ? [{ ...s, balancePaise: s.balancePaise - d.amountPaise }] : []; }));
   void db;
+}
+
+/** Dairy schemes of one branch on this device, for collecting an instalment without internet. The server collects only at the scheme's own branch. */
+export interface LocalScheme { _id: string; schemeNo: string; branchId: string; customer: string; mobile: string; monthlyPaise: number; durationMonths: number; paidMonths: number; left: number; balancePaise: number }
+export async function localSchemeList(q: string, branchId: string): Promise<LocalScheme[]> {
+  const needle = q.trim().toLowerCase(), who = new Map((await getAll('customers')).map(c => [String(c._id), c]));
+  return (await getAll('dairy')).filter(s => String(s.branchId) === branchId).map(s => {
+    const c = who.get(String(s.customerId)), paidMonths = Math.floor(s.paidPaise / s.monthlyPaise);
+    return { _id: String(s._id), schemeNo: s.schemeNo, branchId: String(s.branchId), customer: c?.name ?? 'Customer', mobile: c?.mobile ?? '', monthlyPaise: s.monthlyPaise, durationMonths: s.durationMonths, paidMonths, left: Math.max(0, s.durationMonths - paidMonths), balancePaise: s.balancePaise };
+  }).filter(s => !needle || s.schemeNo.toLowerCase().includes(needle) || s.customer.toLowerCase().includes(needle) || s.mobile.includes(needle))
+    .sort((a, b) => a.customer.localeCompare(b.customer)).slice(0, 50);
+}
+/** Counts the instalment on this device, so the next one cannot go past the end of the scheme. */
+export async function addLocalInstalment(schemeId: string, amountPaise: number) {
+  const s = (await getAll('dairy')).find(x => String(x._id) === schemeId);
+  if (s) await putMany('dairy', [{ ...s, paidPaise: s.paidPaise + amountPaise, balancePaise: s.balancePaise + amountPaise }]);
 }

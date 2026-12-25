@@ -135,31 +135,33 @@ describe('Phase 7 – stock transfers', () => {
   const get = async (id: string) => (await http().get(`/api/v1/transfers/${id}`).set(auth(admin)).expect(200)).body;
   let t1 = '';
 
-  it('validates who may request what', async () => {
+  it('only the sending branch makes a transfer', async () => {
     await create(staffA).expect(403);                                    // no transfer permission
     await create(ownerC).expect(403);                                    // not their branches
-    await create(ownerB, { toBranchId: branchA }).expect(400);           // same branch both sides
-    expect((await create(ownerB, { items: [{ productId: chain, qty: 9 }] }).expect(400)).body.message).toMatch(/Not enough stock/);
+    await create(ownerB).expect(403);                                    // the receiving side cannot take stock out of another branch
+    await create(ownerA, { toBranchId: branchA }).expect(400);           // same branch both sides
+    expect((await create(ownerA, { items: [{ productId: chain, qty: 9 }] }).expect(400)).body.message).toMatch(/Not enough stock/);
+    expect((await http().get('/api/v1/transfers/branches').set(auth(ownerA)).expect(200)).body.map((b: any) => b.name)).toEqual(['RNC1', 'RNC2', 'RNC3']);   // an owner can choose every branch
+    await http().get('/api/v1/transfers/branches').set(auth(staffA)).expect(403);
   });
 
-  it('PENDING → APPROVED → IN_TRANSIT → RECEIVED, stock moves at dispatch and at receipt', async () => {
-    const c = await create(ownerB).expect(201);                          // destination asks for stock
+  it('sent by one branch owner, accepted by the other: stock leaves at once and arrives with the acceptance', async () => {
+    const c = await create(ownerA).expect(201);
     t1 = c.body._id;
-    expect(c.body).toMatchObject({ number: `RNC1-TR-${fy}-000001`, status: 'PENDING' });
-    await act(ownerB, t1, 'approve').expect(403);                        // only the source branch approves
-    expect((await act(ownerA, t1, 'approve').expect(200)).body.status).toBe('APPROVED');
-    await act(ownerB, t1, 'dispatch').expect(403);                       // only the source dispatches
-    expect((await act(ownerA, t1, 'dispatch').expect(200)).body.status).toBe('IN_TRANSIT');
+    expect(c.body).toMatchObject({ number: `RNC1-TR-${fy}-000001`, status: 'IN_TRANSIT' });
     expect([await stock(branchA), await stock(branchB)]).toEqual([3, 0]);   // left A, not yet in B
-    expect((await http().get('/api/v1/transfers?status=IN_TRANSIT').set(auth(ownerB)).expect(200)).body.total).toBe(1);
-    await act(ownerA, t1, 'receive').expect(403);                        // only the destination receives
-    expect((await act(ownerB, t1, 'receive').expect(200)).body.status).toBe('RECEIVED');
+    const waiting = async (t: string) => (await http().get('/api/v1/transfers?waiting=true').set(auth(t)).expect(200)).body.total;
+    expect([await waiting(ownerA), await waiting(ownerB), await waiting(ownerC)]).toEqual([0, 1, 0]);
+    await act(ownerA, t1, 'accept').expect(403);                         // only the receiving branch accepts
+    await act(ownerA, t1, 'reject', { reason: 'mine' }).expect(403);
+    expect((await act(ownerB, t1, 'accept').expect(200)).body.status).toBe('RECEIVED');
     expect([await stock(branchA), await stock(branchB)]).toEqual([3, 2]);
-    await act(ownerB, t1, 'receive').expect(409);                        // cannot receive twice
+    await act(ownerB, t1, 'accept').expect(409);                         // not twice
+    expect(await waiting(ownerB)).toBe(0);
   });
 
   it('keeps a full history and is visible only to the two branches', async () => {
-    expect((await get(t1)).history.map((h: any) => h.status)).toEqual(['PENDING', 'APPROVED', 'IN_TRANSIT', 'RECEIVED']);
+    expect((await get(t1)).history.map((h: any) => h.status)).toEqual(['IN_TRANSIT', 'RECEIVED']);
     await http().get(`/api/v1/transfers/${t1}`).set(auth(ownerC)).expect(404);
     expect((await http().get('/api/v1/transfers').set(auth(ownerC)).expect(200)).body.total).toBe(0);
     const out = await http().get(`/api/v1/inventory/movements?type=TRANSFER_OUT&branchId=${branchA}`).set(auth(admin)).expect(200);
@@ -167,34 +169,17 @@ describe('Phase 7 – stock transfers', () => {
     expect([out.body.total, inn.body.total]).toEqual([1, 1]);
   });
 
-  it('nobody but an admin approves their own request; cancelling after dispatch is refused', async () => {
-    const t2 = (await create(ownerA, { items: [{ productId: chain, qty: 1 }] }).expect(201)).body._id;
-    await act(ownerA, t2, 'approve').expect(403);
-    await act(admin, t2, 'approve').expect(200);
-    await act(ownerA, t2, 'dispatch').expect(200);
-    await act(ownerA, t2, 'cancel', { reason: 'too late' }).expect(409);
-    await act(ownerB, t2, 'receive').expect(200);
-    expect([await stock(branchA), await stock(branchB)]).toEqual([2, 3]);
-  });
-
-  it('reject and cancel end the transfer before any stock moves', async () => {
-    const t3 = (await create(ownerB, { items: [{ productId: chain, qty: 1 }] }).expect(201)).body._id;
-    expect((await act(ownerA, t3, 'reject', { reason: 'needed here' }).expect(200)).body.status).toBe('REJECTED');
-    await act(ownerA, t3, 'dispatch').expect(409);
-    const t4 = (await create(ownerB, { items: [{ productId: chain, qty: 1 }] }).expect(201)).body._id;
-    expect((await act(ownerB, t4, 'cancel', { reason: 'no longer needed' }).expect(200)).body.status).toBe('CANCELLED');
-    await act(ownerA, t4, 'approve').expect(409);
-    expect(await stock(branchA)).toBe(2);
-  });
-
-  it('dispatch is all-or-nothing: if stock vanished meanwhile, it stays APPROVED', async () => {
-    const t5 = (await create(ownerB, { items: [{ productId: chain, qty: 2 }] }).expect(201)).body._id;
-    await act(ownerA, t5, 'approve').expect(200);
-    await adjustStock(-1);
-    const r = await act(ownerA, t5, 'dispatch').expect(400);
-    expect(r.body.message).toMatch(/Insufficient stock/);
-    expect((await get(t5)).status).toBe('APPROVED');
+  it('rejected or taken back: the pieces are the sender\'s stock again', async () => {
+    const t2 = (await create(ownerA).expect(201)).body._id;
     expect(await stock(branchA)).toBe(1);
-    await act(ownerB, t5, 'cancel', { reason: 'stock short' }).expect(200);
+    await act(ownerB, t2, 'reject', { reason: 'x' }).expect(400);         // a reason is needed
+    expect((await act(ownerB, t2, 'reject', { reason: 'clasp is broken' }).expect(200)).body.status).toBe('REJECTED');
+    expect([await stock(branchA), await stock(branchB)]).toEqual([3, 2]);
+    await act(ownerA, t2, 'cancel', { reason: 'too late' }).expect(409);
+    const t3 = (await create(ownerA).expect(201)).body._id;
+    await act(ownerB, t3, 'cancel', { reason: 'not mine to end' }).expect(403);
+    expect((await act(ownerA, t3, 'cancel', { reason: 'sent by mistake' }).expect(200)).body.status).toBe('CANCELLED');
+    await act(ownerB, t3, 'accept').expect(409);
+    expect([await stock(branchA), await stock(branchB)]).toEqual([3, 2]);
   });
 });

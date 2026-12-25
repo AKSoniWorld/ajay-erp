@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { AuthUser } from '@ajay/shared';
+import { AuthUser, payModeLabel } from '@ajay/shared';
 import { CurrentUser, RequirePermission } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
 import { inr } from '../print/docs';
@@ -33,7 +33,7 @@ export class AccountsController {
   @Get('receipts/:no/pdf') @RequirePermission('invoice.create')
   async receiptPdf(@Cid() id: string, @Param('no') no: string, @Query() q: PdfQueryDto, @CurrentUser() u: AuthUser) {
     const r = await this.svc.receipt(id, no, u), sym = this.pdf.symbol, adv = r.kind === 'ADVANCE_RECEIPT';
-    const rows: [string, string][] = [['Payment mode', r.mode ?? ''], ...(r.ref ? [['Reference', r.ref] as [string, string]] : []),
+    const rows: [string, string][] = [['Payment mode', payModeLabel(r.mode)], ...(r.ref ? [['Reference', r.ref] as [string, string]] : []),
       [adv ? 'Advance balance' : 'Balance due', inr(r.balanceAfter, sym)]];
     const buffer = await this.pdf.render(this.pdf.receiptDoc({ title: adv ? 'ADVANCE RECEIPT' : 'PAYMENT RECEIPT (DUE)',
       receiptNo: r.receiptNo, date: r.date, branch: r.branch, customer: r.customer, rows, amountPaise: r.amountPaise }, q.size ?? r.branch.receiptPaper));

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { BranchesModule } from '../branches/branches.module';
+import { BulkModule } from '../bulk/bulk.module';
 import { Product, ProductSchema } from '../catalog/product.schema';
 import { ExchangeModule } from '../exchange/exchange.module';
 import { InventoryModule } from '../inventory/inventory.module';
@@ -19,7 +20,7 @@ import { SuppliersService } from './suppliers.service';
       { name: Purchase.name, schema: PurchaseSchema },
       { name: Product.name, schema: ProductSchema },
     ]),
-    BranchesModule, InventoryModule, NumberingModule, RatesModule, ExchangeModule,
+    BranchesModule, BulkModule, InventoryModule, NumberingModule, RatesModule, ExchangeModule,
   ],
   controllers: [SuppliersController, PurchasesController],
   providers: [SuppliersService, PurchasesService],

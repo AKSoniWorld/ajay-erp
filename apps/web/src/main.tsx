@@ -10,7 +10,9 @@ import './index.css';
 registerSW({ immediate: true });   // the service worker keeps the app itself available with no internet and updates it quietly
 
 // networkMode "offlineFirst": cached data is shown immediately and requests fail quietly when there is no connection.
-const client = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000, networkMode: 'offlineFirst', refetchOnWindowFocus: false } } });
+// Saving with no connection fails at once and says so: by default it would wait, and then be sent later without anybody pressing a button.
+const client = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000, networkMode: 'offlineFirst', refetchOnWindowFocus: false },
+  mutations: { networkMode: 'always' } } });
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode><QueryClientProvider client={client}><App /></QueryClientProvider></React.StrictMode>,

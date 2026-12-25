@@ -1,24 +1,28 @@
 import { hasPermission } from '@ajay/shared';
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { dateIST, formatINR, rupeesToPaise, todayIST } from '@/lib/format';
-import { useActiveBranch, useDebounced } from '@/lib/hooks';
+import { useActiveBranch, useDebounced, useOnline } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
+import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { Money } from '@/components/ui/Money';
 import { CustomerPicker } from '@/features/pos/CustomerPicker';
 import { CustomerLite, num } from '@/features/pos/types';
+import { useSaveOnce } from '@/offline/saveOnce';
+import { OfflineDairy } from './OfflineDairy';
 
 export const STATUS_TEXT: Record<string, string> = { ACTIVE: 'Running', COMPLETED: 'Completed', MATURED_SHORTFALL: 'Past end date — not fully paid', REDEEMED: 'Fully used' };
 export const STATUS_COLOR: Record<string, string> = { ACTIVE: 'text-ok', COMPLETED: 'text-gold-deep', MATURED_SHORTFALL: 'text-warn', REDEEMED: 'text-muted' };
 
 export function DairyPage() {
-  const role = useAuth(s => s.user!.role), nav = useNavigate(), [q, setQ] = useState(''), [page, setPage] = useState(1), [creating, setCreating] = useState(false), dq = useDebounced(q);
-  const list = useQuery({ queryKey: ['dairy-list', dq, page], queryFn: () => api('/dairy/schemes', { query: { q: dq, page, limit: 20 } }), placeholderData: keepPreviousData });
+  const role = useAuth(s => s.user!.role), nav = useNavigate(), [q, setQ] = useState(''), [page, setPage] = useState(1), [creating, setCreating] = useState(false), dq = useDebounced(q), online = useOnline();
+  const list = useQuery({ queryKey: ['dairy-list', dq, page], enabled: online, queryFn: () => api('/dairy/schemes', { query: { q: dq, page, limit: 20 } }), placeholderData: keepPreviousData });
+  if (!online || list.error instanceof TypeError) return <OfflineDairy />;
   const items: any[] = list.data?.items ?? [], pages = Math.max(1, Math.ceil((list.data?.total ?? 0) / 20));
   return (
     <div className="mx-auto max-w-5xl p-6">
@@ -46,12 +50,13 @@ export function DairyPage() {
 function NewScheme({ onClose, onCreated }: { onClose: () => void; onCreated: (s: any) => void }) {
   const branch = useActiveBranch(), [customer, setCustomer] = useState<CustomerLite | null>(null), [start, setStart] = useState(todayIST());
   const [monthly, setMonthly] = useState(''), [months, setMonths] = useState('11'), [type, setType] = useState('BONUS'), [bonus, setBonus] = useState('1');
-  const create = useMutation({
-    mutationFn: () => api('/dairy/schemes', { body: { customerId: customer!._id, branchId: branch!._id, startDate: `${start}T00:00:00+05:30`, monthlyPaise: rupeesToPaise(num(monthly)),
-      durationMonths: Number(months), type, ...(type === 'BONUS' && { bonusInstallments: Number(bonus) }) } }),
-    onSuccess: onCreated,
+  const create = useSaveOnce({
+    path: '/dairy/schemes', body: () => ({ customerId: customer!._id, branchId: branch!._id, startDate: `${start}T00:00:00+05:30`, monthlyPaise: rupeesToPaise(num(monthly)),
+      durationMonths: Number(months), type, ...(type === 'BONUS' && { bonusInstallments: Number(bonus) }) }),
+    text: () => `New dairy scheme for ${customer!.name}: ${formatINR(rupeesToPaise(num(monthly)))} a month`, onSuccess: onCreated,
   });
   const ok = !!customer && !!branch && num(monthly) >= 100 && Number.isInteger(num(monthly));
+  if (create.unsure) return <UnsureWindow title="New dairy scheme" u={create.unsure} onClose={onClose} />;
   return (
     <Modal title="New dairy scheme" onClose={onClose}>
       <CustomerPicker value={customer} onChange={setCustomer} />

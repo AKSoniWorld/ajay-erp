@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/Button';
 import { Input, inputCls } from '@/components/ui/Field';
 import { Money } from '@/components/ui/Money';
 
+/** What the goods on a credit note were worth, also when old metal or dairy had paid for a part of them. */
+export const creditValue = (i: any): number => (i.settlement ? i.settlement.refundPaise + i.settlement.advancePaise + i.settlement.duePaise + i.settlement.pointsValuePaise : Math.abs(i.totals?.finalPayable ?? 0));
 export const statusText = (i: any) => (i.type === 'CREDIT_NOTE' ? 'Credit note' : i.status === 'FINAL' ? 'Final' : i.status === 'DRAFT' ? 'Draft' : 'Cancelled');
 export const statusColor = (i: any) => (i.status === 'DRAFT' ? 'text-warn' : i.status === 'CANCELLED' ? 'text-muted' : i.type === 'CREDIT_NOTE' ? 'text-danger' : 'text-ok');
 
@@ -29,7 +31,7 @@ export function BillsPage() {
       <h1 className="font-display text-2xl">Bills</h1>
       <p className="mt-1 text-sm text-muted">{role === 'STAFF' ? 'The bills you made.' : 'Bills, credit notes and drafts.'}</p>
       <div className="mt-4 flex flex-wrap gap-3">
-        <Input className="max-w-xs" placeholder="Bill number" aria-label="Search by bill number" value={q} onChange={e => reset(() => setQ(e.target.value))} />
+        <Input className="max-w-xs" placeholder="Bill number, customer name or mobile" aria-label="Search bills" value={q} onChange={e => reset(() => setQ(e.target.value))} />
         <select aria-label="Status" className={`${inputCls} !w-auto`} value={status} onChange={e => reset(() => setStatus(e.target.value))}><option value="">Any status</option><option value="FINAL">Final</option><option value="DRAFT">Drafts</option><option value="CANCELLED">Cancelled</option></select>
         <select aria-label="Kind" className={`${inputCls} !w-auto`} value={type} onChange={e => reset(() => setType(e.target.value))}><option value="">Bills and credit notes</option><option value="SALE">Bills only</option><option value="CREDIT_NOTE">Credit notes only</option></select>
         {role !== 'STAFF' && <select aria-label="Bill type" className={`${inputCls} !w-auto`} value={mode} onChange={e => reset(() => setMode(e.target.value))}><option value="">GST and no-GST</option><option value="GST">GST invoices</option><option value="NON_GST">Bills of supply</option></select>}
@@ -47,7 +49,7 @@ export function BillsPage() {
                 <td className="p-3 whitespace-nowrap text-muted">{dateTimeIST(i.finalizedAt ?? i.createdAt)}</td>
                 <td className="p-3">{i.customer ? <>{i.customer.name}<span className="ml-2 text-xs text-muted">{i.customer.mobile}</span></> : <span className="text-muted">—</span>}</td>
                 <td className="p-3 text-muted">{branches?.find(b => b._id === i.branchId)?.name ?? ''}</td>
-                <td className="p-3 text-right"><Money paise={i.totals?.finalPayable} /></td>
+                <td className="p-3 text-right"><Money paise={i.type === 'CREDIT_NOTE' ? -creditValue(i) : i.totals?.finalPayable} /></td>
                 <td className={`p-3 ${statusColor(i)}`}>{statusText(i)}</td>
               </tr>))}
             {!list.isLoading && items.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted">No bills found.</td></tr>}

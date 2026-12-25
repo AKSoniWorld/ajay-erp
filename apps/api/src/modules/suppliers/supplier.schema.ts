@@ -54,7 +54,7 @@ export class Purchase {
   @Prop() billNo?: string;                                               // the supplier's own bill number
   @Prop({ required: true }) billDate: Date;
   @Prop({ type: [Object], default: [] }) items: { productId?: Types.ObjectId; sku?: string; description: string; qty: number; unitCostPaise: number; amountPaise: number;
-    settleInFine?: boolean; metal?: string; fineMg?: number }[];
+    settleInFine?: boolean; metal?: string; fineMg?: number; alreadySold?: boolean }[];   // alreadySold: was typed on a bill, so no stock was added here
   @Prop({ required: true }) subtotalPaise: number;
   @Prop({ default: 0 }) fineGoldMg: number;                              // fine gold owed on this bill (items settled in fine)
   @Prop({ default: 0 }) fineSilverMg: number;

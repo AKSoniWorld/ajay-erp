@@ -1,3 +1,4 @@
+import type { Paper, StaffDiscountLimit, UpiAccount } from '@ajay/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { kvGet } from '@/offline/db';
@@ -14,7 +15,7 @@ export const useOnline = () => {
   return on;
 };
 
-export interface Branch { _id: string; name: string; code: string; gstRegistered: boolean; state?: string; address?: string; exchangeDisplay?: 'AMOUNT' | 'AMOUNT_AND_FINE_WEIGHT'; invoicePaper?: 'A4' | 'A5'; receiptPaper?: 'A4' | 'A5'; printer?: { tagSize: '40x25' | '50x25'; connection: string; language?: 'ESCPOS' | 'TSPL' } }
+export interface Branch { _id: string; name: string; code: string; gstRegistered: boolean; state?: string; address?: string; exchangeDisplay?: 'AMOUNT' | 'AMOUNT_AND_FINE_WEIGHT'; invoicePaper?: Paper; receiptPaper?: Paper; staffDiscount?: StaffDiscountLimit; upi?: (UpiAccount & { setAt?: string }) | null; printer?: { tagSize: '40x25' | '50x25'; connection: string; language?: 'ESCPOS' | 'TSPL' } }
 export const useBranches = () => useQuery({ queryKey: ['branches'], queryFn: async () => { try { return await api<Branch[]>('/branches'); } catch (e) { const c = await kvGet<Branch[]>('branches'); if (c) return c; throw e; } }, staleTime: 5 * 60_000 });
 export const useActiveBranch = () => {
   const id = useAuth(s => s.activeBranchId);

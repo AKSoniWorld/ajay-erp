@@ -1,10 +1,28 @@
+import type { NewItem, PayMode } from '@ajay/shared';
+
 export interface SearchItem {
   _id: string; name: string; sku: string; metal: 'GOLD' | 'SILVER' | 'DIAMOND'; karat?: number; purityPct: number;
-  grossMg: number; netMg: number; qty: number;       // qty = stock at the selected branch
+  grossMg: number; netMg: number; qty: number;
+  makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  makingValue?: number;
+  huidRequired?: boolean;
+  images?: string[];
 }
-export interface CartLine { productId: string; name: string; sku: string; karat?: number; metal: string; netMg: number; qty: number; stock: number }
-export interface CustomerLite { _id: string; name: string; mobile: string; isNew?: boolean }   // isNew = made while offline, created on the server when the bill syncs
-export interface PayRow { mode: 'CASH' | 'UPI' | 'CARD'; text: string }
+
+export interface CartLine {
+  productId: string; name: string; sku: string; karat?: number; metal: string;
+  netMg: number; qty: number; stock: number;
+  makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
+  makingValue?: number;
+  huidRequired?: boolean;
+  huids?: string[];
+  image?: string;                // the product's main photo
+  photo?: string;                // a photo taken for this bill; it takes the place of the main photo
+  newItem?: NewItem;             // not in the system: the details typed on this bill
+}
+
+export interface CustomerLite { _id: string; name: string; mobile: string; pan?: string; gstin?: string; isNew?: boolean }   // isNew = made while offline, created on the server when the bill syncs
+export interface PayRow { mode: PayMode; text: string; ref?: string }
 export const gradeLabel = (i: { metal: string; karat?: number; purityPct?: number }) =>
   i.metal === 'GOLD' ? `${i.karat}K` : i.metal === 'SILVER' ? `Silver ${i.purityPct}%` : 'Diamond';
 

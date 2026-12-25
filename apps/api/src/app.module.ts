@@ -18,6 +18,20 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { ExchangeModule } from './modules/exchange/exchange.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
 import { DairyModule } from './modules/dairy/dairy.module';
+import { BulkModule } from './modules/bulk/bulk.module';
+import { DayBookModule } from './modules/daybook/daybook.module';
+import { BooksModule } from './modules/books/books.module';
+import { DiamondModule } from './modules/diamond/diamond.module';
+import { HuidModule } from './modules/huid/huid.module';
+import { KarigarModule } from './modules/karigar/karigar.module';
+import { LoansModule } from './modules/loans/loans.module';
+import { MetalModule } from './modules/metal/metal.module';
+import { LoyaltyModule } from './modules/loyalty/loyalty.module';
+import { RemindersModule } from './modules/reminders/reminders.module';
+import { MessagingModule } from './modules/messaging/messaging.module';
+import { StockDashboardModule } from './modules/stock-dashboard/stock-dashboard.module';
+import { SystemModule } from './modules/system/system.module';
+import { GoldModule } from './modules/gold/gold.module';
 import { PrintModule } from './modules/print/print.module';
 import { SuppliersModule } from './modules/suppliers/suppliers.module';
 import { TransfersModule } from './modules/transfers/transfers.module';
@@ -26,12 +40,13 @@ import { SyncModule } from './modules/sync/sync.module';
 import { PublicModule } from './modules/public/public.module';
 import { PosModule } from './modules/pos/pos.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { ItemSourceModule } from './modules/item-source/item-source.module';
 
 @Module({
   imports: [
     MongooseModule.forRoot(env.MONGO_URI),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    AuditModule, BranchesModule, UsersModule, AuthModule, CatalogModule, InventoryModule, RatesModule, CustomersModule, ExchangeModule, DairyModule, AccountsModule, PrintModule, SuppliersModule, TransfersModule, ReportsModule, SyncModule, PublicModule, PosModule,
+    AuditModule, BranchesModule, UsersModule, AuthModule, CatalogModule, InventoryModule, RatesModule, CustomersModule, ExchangeModule, DairyModule, AccountsModule, GoldModule, BulkModule, MetalModule, DiamondModule, SystemModule, KarigarModule, LoansModule, RemindersModule, HuidModule, LoyaltyModule, DayBookModule, BooksModule, MessagingModule, StockDashboardModule, PrintModule, SuppliersModule, TransfersModule, ItemSourceModule, ReportsModule, SyncModule, PublicModule, PosModule,
   ],
   controllers: [HealthController],
   providers: [

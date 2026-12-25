@@ -89,7 +89,33 @@ describe('Phase 3 – quote, search, customers', () => {
     const r = await http().post('/api/v1/pos/quote').set(auth(staff)).send({ branchId: branchA, lines: [{ productId: chain }] }).expect(200);
     expect(r.body.totals).toMatchObject({ jewellery: 7_001_230, making: 500_000, gst: 225_037, finalPayable: ONE, roundOff: 33 });
   });
-  it('refuses to price a metal with no sale rate', async () => {
+  it('supports bill-line making overrides without changing the saved product', async () => {
+    const productBefore = await http().get(`/api/v1/products/${chain}`).set(auth(admin)).expect(200);
+    expect(productBefore.body).toMatchObject({ makingType: 'PER_GRAM', makingValue: 50_000 });
+
+    const override = { makingType: 'PER_GRAM', makingValue: 20_000 };
+    const quote = await http().post('/api/v1/pos/quote').set(auth(staff))
+      .send({ branchId: branchA, lines: [{ productId: chain, ...override }] }).expect(200);
+    expect(quote.body.totals.making).toBe(200_000);
+    expect(quote.body.lines[0]).toMatchObject(override);
+
+    const testCustomer = (await http().post('/api/v1/customers').set(auth(staff))
+      .send({ name: 'Making Override Test', mobile: '9000000099' }).expect(201)).body._id;
+    const created = await http().post('/api/v1/pos/invoices').set(auth(staff))
+      .send({ branchId: branchA, customerId: testCustomer, lines: [{ productId: chain, ...override }] });
+    expect(created.status).toBe(201);
+    expect(created.body.lines[0]).toMatchObject(override);
+
+    const edited = await http().patch(`/api/v1/pos/invoices/${created.body._id}`).set(auth(staff))
+      .send({ remarks: 'Preserve making override' }).expect(200);
+    expect(edited.body.lines[0]).toMatchObject(override);
+
+    const productAfter = await http().get(`/api/v1/products/${chain}`).set(auth(admin)).expect(200);
+    expect(productAfter.body).toMatchObject({ makingType: 'PER_GRAM', makingValue: 50_000 });
+
+    await http().post(`/api/v1/pos/invoices/${created.body._id}/cancel`).set(auth(staff))
+      .send({ reason: 'Making override regression test' }).expect(200);
+  });  it('refuses to price a metal with no sale rate', async () => {
     const r = await http().post('/api/v1/pos/quote').set(auth(staff)).send({ branchId: branchA, lines: [{ productId: silver }] }).expect(400);
     expect(r.body.message).toMatch(/SILVER sale rate not set/);
   });
@@ -98,7 +124,7 @@ describe('Phase 3 – quote, search, customers', () => {
     expect(s.body[0].qty).toBe(5);
     const b = await http().get(`/api/v1/pos/search?branchId=${branchA}&code=AJ:${s.body[0].sku}`).set(auth(staff)).expect(200);
     expect(b.body[0]._id).toBe(chain);
-    await http().get(`/api/v1/pos/search?branchId=${branchB}&q=chain`).set(auth(staff)).expect(404); // not their branch
+    await http().get(`/api/v1/pos/search?branchId=${branchB}&q=chain`).set(auth(staff)).expect(403); // not their branch
   });
   it('creates customers; duplicate mobile rejected', async () => {
     customer = (await http().post('/api/v1/customers').set(auth(staff)).send({ name: 'Anita', mobile: '9000000001' }).expect(201)).body._id;
@@ -184,16 +210,18 @@ describe('Phase 3 – credit note', () => {
     expect(await stockQty()).toBe(1);
     await http().post(`/api/v1/pos/invoices/${invC}/credit-note`).set(auth(owner))
       .send({ reason: 'again', refunds: [{ mode: 'CASH', amountPaise: ONE }] }).expect(409);
+    expect((await http().post(`/api/v1/pos/invoices/${invC}/return-quote`).set(auth(owner)).send({}).expect(200)).body).toMatchObject({ quote: null, notes: [{ number: cn.body.number, valuePaise: ONE }] });
   });
 });
 
 describe('Phase 3 – customer copy, isolation, concurrency', () => {
-  it('customer view carries amounts only — no metal rates or exchange/dairy detail', async () => {
+  it('customer view carries the sale rate and making charge, but no old-metal rate or exchange/dairy detail', async () => {
     const r = await http().get(`/api/v1/pos/invoices/${invC}/customer-view`).set(auth(staff)).expect(200);
     expect(r.body).toMatchObject({ netPayable: ONE, roundOff: 33, oldGoldExchange: 0, oldSilverExchange: 0, dairyAdjustment: 0 });
-    expect(r.body.items[0]).toMatchObject({ sku: expect.any(String), karat: 22, grossWeightMg: 10_500, amount: 7_501_230 });
+    expect(r.body.items[0]).toMatchObject({ sku: expect.any(String), karat: 22, grossWeightMg: 10_500, amount: 7_501_230,
+      ratePerGramPaise: RATE, making: 500_000, makingType: 'PER_GRAM', makingValue: 50_000 });
     expect(r.body.customer.name).toBe('Anita');
-    expect(JSON.stringify(r.body)).not.toMatch(/ratePerGram|exchangeDetail|lessMg|dairyBreakdown/);
+    expect(JSON.stringify(r.body)).not.toMatch(/exchangeDetail|lessMg|dairyBreakdown|EXCHANGE|MARKET/);   // the sale rate is shown; old-metal rates never are
   });
 
   it('staff see only their own bills; no cross-branch drafts', async () => {
@@ -212,7 +240,7 @@ describe('Phase 3 – customer copy, isolation, concurrency', () => {
     const [r1, r2] = await Promise.all([
       finalize(staff, d1, [{ mode: 'UPI', amountPaise: ONE }]), finalize(staff, d2, [{ mode: 'UPI', amountPaise: ONE }])]);
     expect([r1.status, r2.status]).toEqual([200, 200]);
-    const nums = (await invoiceModel.find({ type: 'SALE', status: 'FINAL', branchId: branchA }).lean())
+    const nums = (await invoiceModel.find({ type: 'SALE', status: 'FINAL', branchId: new Types.ObjectId(branchA) }).lean())
       .map((i: any) => Number(i.number.split('-').pop())).sort((a: number, b: number) => a - b);
     expect(nums).toEqual([1, 2, 3, 4, 5]);
   });

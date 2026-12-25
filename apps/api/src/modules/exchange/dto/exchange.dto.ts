@@ -26,4 +26,5 @@ export class RawAdjustDto {
   @IsInt() netMg: number;   // signed (MELT_OUT must be negative)
   @IsInt() fineMg: number;  // signed
   @IsString() @MinLength(3) note: string;
+  @IsOptional() @IsString() @MaxLength(60) requestId?: string;   // same id sent twice = same entry
 }

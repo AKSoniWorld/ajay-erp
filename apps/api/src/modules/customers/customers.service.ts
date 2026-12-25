@@ -1,6 +1,7 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { gstinProblem } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
 import { Customer } from './customer.schema';
 import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
@@ -9,14 +10,21 @@ import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
 export class CustomersService {
   constructor(@InjectModel(Customer.name) private model: Model<Customer>) {}
 
+  private checkGstin(gstin?: string | null, pan?: string | null) { const why = gstin && gstinProblem(gstin, pan); if (why) throw new BadRequestException(why); }
+
   async create(dto: CreateCustomerDto, actorId: string) {
+    this.checkGstin(dto.gstin, dto.pan);
     try { return await this.model.create({ ...dto, createdBy: new Types.ObjectId(actorId) }); }
     catch (e: any) { if (e.code === 11000) throw new ConflictException('Mobile already registered'); throw e; }
   }
-  /** Existing customer with this mobile wins (never overwritten); otherwise create. */
+  /** Existing customer with this mobile wins (never overwritten, only a missing PAN or GSTIN is filled in); otherwise create. */
   async upsertByMobile(dto: CreateCustomerDto, actorId: string) {
     const existing = await this.model.findOne({ mobile: dto.mobile });
-    if (existing) return { customer: existing, created: false };
+    if (existing) {
+      const add = { ...(dto.pan && !existing.pan && { pan: dto.pan }), ...(dto.gstin && !existing.gstin && !gstinProblem(dto.gstin, existing.pan ?? dto.pan) && { gstin: dto.gstin }) };
+      if (Object.keys(add).length) await this.model.updateOne({ _id: existing._id }, { $set: add });
+      return { customer: existing, created: false };
+    }
     try { return { customer: await this.model.create({ ...dto, createdBy: new Types.ObjectId(actorId) }), created: true }; }
     catch (e: any) {
       if (e.code === 11000) return { customer: (await this.model.findOne({ mobile: dto.mobile }))!, created: false };
@@ -30,6 +38,11 @@ export class CustomersService {
     const rows = await this.model.find({ _id: { $in: u.map(i => new Types.ObjectId(i)) } }).select('name mobile').lean();
     return new Map(rows.map(r => [String(r._id), { name: r.name, mobile: r.mobile }]));
   }
+  /** Customers whose name or mobile contains the text (at least 3 characters), to find their bills. */
+  async idsMatching(q: string) {
+    if (q.length < 3) return [];
+    return (await this.model.find({ $or: [{ name: new RegExp(escapeRegex(q), 'i') }, { mobile: new RegExp(escapeRegex(q)) }] }).select('_id').limit(500).lean()).map(c => c._id);
+  }
   async list(page: number, limit: number, q?: string) {
     const f = q ? { $or: [{ name: new RegExp(escapeRegex(q), 'i') }, { mobile: new RegExp(escapeRegex(q)) }] } : {};
     const [items, total] = await Promise.all([
@@ -42,6 +55,7 @@ export class CustomersService {
     return c;
   }
   async update(id: string, dto: UpdateCustomerDto) {
+    if (dto.gstin || (dto.pan && dto.gstin === undefined)) { const c = await this.findOne(id); this.checkGstin(dto.gstin ?? c.gstin, dto.pan === undefined ? c.pan : dto.pan); }
     try {
       const c = await this.model.findByIdAndUpdate(id, { $set: dto }, { new: true });
       if (!c) throw new NotFoundException('Customer not found');
