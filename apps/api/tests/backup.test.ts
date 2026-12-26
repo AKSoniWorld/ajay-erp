@@ -3,6 +3,7 @@ import { spawnSync } from 'child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import { gunzipSync } from 'zlib';
 
 /**
  * docker/backup.sh with a stand-in `mongodump` (no database needed): a good backup is kept and reported; a failed, empty or corrupt
@@ -17,13 +18,16 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'bk-')); bin = join(root, 'bin'); backups = join(root, 'backups'); uploads = join(root, 'uploads');
   mkdirSync(bin); mkdirSync(backups); mkdirSync(uploads);
   writeFileSync(join(uploads, 'photo.jpg'), 'pretend photo');
-  // stand-in mongodump: writes the archive magic bytes + data, unless told to misbehave
+  // stand-in mongodump: like the real one with --archive --gzip it packs the whole archive (magic bytes + data), unless told to misbehave
   writeFileSync(join(bin, 'mongodump'), `#!/bin/sh
 for a in "$@"; do case "$a" in --archive=*) out="\${a#--archive=}";; esac; done
 [ "$FAKE_DUMP" = "fail" ] && { echo "Failed: authentication failed" >&2; exit 1; }
 [ "$FAKE_DUMP" = "empty" ] && { : > "$out"; exit 0; }
 [ "$FAKE_DUMP" = "badmagic" ] && { printf 'NOTADUMPFILE' > "$out"; exit 0; }
-printf '\\155\\342\\231\\201' > "$out"; echo "collections of the shop" >> "$out"
+[ "$FAKE_DUMP" = "packedjunk" ] && { echo 'not a dump' | gzip > "$out"; exit 0; }
+{ printf '\\155\\342\\231\\201'; echo "collections of the shop"; } | gzip > "$out"
+[ "$FAKE_DUMP" = "cut" ] && { head -c 30 "$out" > "$out.cut"; mv "$out.cut" "$out"; }
+exit 0
 `);
   chmodSync(join(bin, 'mongodump'), 0o755);
 });
@@ -52,7 +56,7 @@ suite('a bad backup', () => {
     expect(files()).toEqual(['ajay-2020-01-01-000000.gz', 'ajay-2020-01-02-000000.gz', 'uploads-2020-01-01-000000.tgz', 'uploads-2020-01-02-000000.tgz']);   // all still there
   });
   it('an empty dump or a file that is not a dump is refused and not kept', () => {
-    for (const mode of ['empty', 'badmagic']) { const r = run({ FAKE_DUMP: mode }); expect(r.status).not.toBe(0); expect(status().lastError).toContain('not a valid archive'); expect(files()).toEqual([]); }
+    for (const mode of ['empty', 'badmagic', 'packedjunk', 'cut']) { const r = run({ FAKE_DUMP: mode }); expect(r.status).not.toBe(0); expect(status().lastError).toContain('not a valid archive'); expect(files()).toEqual([]); }
   });
   it('a missing photos folder is a failure, not a silent skip', () => {
     rmSync(uploads, { recursive: true }); expect(run().status).not.toBe(0); expect(status().lastError).toContain('photos folder'); expect(files()).toEqual([]);
@@ -82,7 +86,7 @@ suite('encryption and a second copy', () => {
     expect(run({ BACKUP_PASSPHRASE: 'correct horse' }).status).toBe(0);
     const enc = files().find(n => n.startsWith('ajay-'))!; expect(enc).toMatch(/\.gz\.enc$/); expect(status().encrypted).toBe(true);
     const back = spawnSync('openssl', ['enc', '-d', '-aes-256-cbc', '-pbkdf2', '-pass', 'pass:correct horse', '-in', join(backups, enc)]);
-    expect(back.status).toBe(0); expect(back.stdout.subarray(0, 4).toString('hex')).toBe('6de29981'); expect(back.stdout.toString('latin1')).toContain('collections of the shop');
+    expect(back.status).toBe(0); const dump = gunzipSync(back.stdout); expect(dump.subarray(0, 4).toString('hex')).toBe('6de29981'); expect(dump.toString('latin1')).toContain('collections of the shop');
     const wrong = spawnSync('openssl', ['enc', '-d', '-aes-256-cbc', '-pbkdf2', '-pass', 'pass:wrong', '-in', join(backups, enc)]); expect(wrong.status).not.toBe(0);
   });
   it('a failing copy-to-elsewhere is reported but the local backup is kept', () => {
@@ -103,7 +107,7 @@ suite('restore script', () => {
     const db = join(backups, files().find(n => n.startsWith('ajay-'))!), env = { PATH: `${bin}:${process.env.PATH}`, BACKUP_PASSPHRASE: 'pw', COMPOSE: 'docker compose -f x.yml' };
     expect(spawnSync('sh', [restore, db], { encoding: 'utf8', input: 'no\n', env }).status).toBe(1); expect(existsSync(log)).toBe(false);          // nothing happened
     const ok = spawnSync('sh', [restore, '--yes', db], { encoding: 'utf8', env }); expect(ok.status).toBe(0);
-    expect(readFileSync(log, 'utf8')).toContain('mongorestore --archive --gzip --drop'); expect(readFileSync(`${log}.in`).subarray(0, 4).toString('hex')).toBe('6de29981');
+    expect(readFileSync(log, 'utf8')).toContain('mongorestore --archive --gzip --drop'); expect(gunzipSync(readFileSync(`${log}.in`)).subarray(0, 4).toString('hex')).toBe('6de29981');
   });
   it('a wrong or missing passphrase stops everything BEFORE the database is touched', () => {
     const log = fakeDocker(); run({ BACKUP_PASSPHRASE: 'pw' }); const db = join(backups, files().find(n => n.startsWith('ajay-'))!);

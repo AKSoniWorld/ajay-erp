@@ -46,8 +46,8 @@ JSON
 
 fail() { echo "[backup] FAILED: $1" >&2; [ -n "${work:-}" ] && rm -rf "$work"; write_status failed "$1"; return 1; }
 
-# a mongodump archive starts with the bytes 6d e2 99 81
-valid_dump() { [ -s "$1" ] && [ "$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')" = "6de29981" ]; }
+# `mongodump --archive --gzip` packs the whole archive. It must unpack completely (a cut file does not), and what comes out starts with the bytes 6d e2 99 81
+valid_dump() { [ -s "$1" ] && gzip -t < "$1" 2>/dev/null && [ "$(gzip -dc < "$1" 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = "6de29981" ]; }
 
 encrypt() {   # $1 in  $2 out
   command -v openssl >/dev/null 2>&1 || return 1

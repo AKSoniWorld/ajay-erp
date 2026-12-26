@@ -10,22 +10,38 @@ Runs on one small Linux server with Docker: **MongoDB (replica set) + API + (web
 - Ports **80 and 443** open. Nothing else needs to be public.
 
 ## 2. One-time setup
+Use `git clone` on the server. Do not copy the folder of a Windows computer: its files have Windows line endings, and its `.env` belongs to that computer.
 ```bash
-# on the server
-curl -fsSL https://get.docker.com | sh
-sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
-git clone <your repo> ajay-erp && cd ajay-erp      # or upload the folder
-npm install --package-lock-only                    # once, on any machine, to create package-lock.json; commit it
-cp .env.prod.example .env && nano .env             # fill DOMAIN, ACME_EMAIL, JWT_ACCESS_SECRET, ADMIN_MOBILE, ADMIN_PASSWORD
-docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml ps       # mongo, api, caddy, backup should be "running/healthy"
-curl https://erp.yourshop.in/health                # {"status":"ok","db":"up",…}
+# does the server fit? MongoDB 7 needs a processor with AVX: on x86_64 the second line must not be 0
+uname -m; grep -c avx /proc/cpuinfo; free -h; df -h /
+
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER                      # then log out and in again
+sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable     # open 80 and 443 in the firewall of the cloud provider too
+
+git clone -b Claude-code https://github.com/AKSoniWorld/ajay-erp.git && cd ajay-erp
+cp .env.prod.example .env
+sed -i "s|^JWT_ACCESS_SECRET=.*|JWT_ACCESS_SECRET=$(openssl rand -base64 48 | tr -d '\n')|" .env      # an own login key
+nano .env                                          # DOMAIN, ACME_EMAIL, CORS_ORIGINS=https://<DOMAIN>, ADMIN_MOBILE, ADMIN_PASSWORD (letters and digits: Docker reads a $ as something else)
+
+docker compose -f docker-compose.prod.yml --profile web up -d --build
+docker compose -f docker-compose.prod.yml --profile web ps       # mongo, api, web, caddy, backup should be "running/healthy"
+curl https://erp.yourshop.in/health                              # {"status":"ok","db":"up",…}
 ```
-Generate the secret with `openssl rand -base64 48`. The first admin is created from `ADMIN_MOBILE` / `ADMIN_PASSWORD` when the users collection is empty.
+The address must lead to the server **before** the start, otherwise there is no certificate. The first admin is created from `ADMIN_MOBILE` / `ADMIN_PASSWORD` when there are no users yet.
+
+**Bringing the records of another computer along.** Send everything that waits on phones and tills, then on the old computer:
+```sh
+docker compose -f docker-compose.prod.yml run --rm backup --once              # writes backups/ajay-….gz and backups/uploads-….tgz
+scp backups/ajay-….gz backups/uploads-….tgz user@server:~/
+```
+and on the server, in `ajay-erp`:
+```sh
+sh scripts/restore.sh ~/ajay-….gz ~/uploads-….tgz                            # asks you to type RESTORE; replaces what is in the new database
+```
+Sign in with the numbers and passwords of the old computer. From then on enter nothing on the old one: they are two separate databases.
 
 **After every change in `.env`** run `docker compose -f docker-compose.prod.yml up -d api` (`docker restart` does not read the file again). Optional lines may stay empty. Write notes on their own line: behind an empty value (`NAME=   # note`) Docker takes the note as the value. If the app says "The ERP server is not answering", look at `docker compose -f docker-compose.prod.yml logs --tail 30 api`: a wrong line in `.env` is named there in plain words.
-
-When the web app exists: `docker compose -f docker-compose.prod.yml --profile web up -d --build`.
 
 ## 3. First-day checklist (in the app / API)
 1. Log in as the admin and **change the admin password** (`PATCH /users/:id`).
@@ -40,7 +56,7 @@ Demo data (never in production): `SEED_DEMO=true docker compose -f docker-compos
 
 The `backup` container (script: `docker/backup.sh`) makes one backup a day: a database dump and an archive of the product photos, written to `./backups/`.
 
-**What it checks.** After every run it makes sure the dump is not empty and is a real database archive, and that the photo archive can be read back. A failed or damaged run is never kept and **never deletes anything**. After a good run it removes sets older than `BACKUP_KEEP_DAYS` (14), but always keeps the newest `BACKUP_MIN_KEEP` (3) whatever their age. After a failure it tries again in 15 minutes.
+**What it checks.** After every run it unpacks the dump completely to make sure that it is a whole, real database archive, and that the photo archive can be read back. A failed or damaged run is never kept and **never deletes anything**. After a good run it removes sets older than `BACKUP_KEEP_DAYS` (14), but always keeps the newest `BACKUP_MIN_KEEP` (3) whatever their age. After a failure it tries again in 15 minutes.
 
 **How you know it works.**
 - In the app, an admin sees **Backups & system** (menu) with the last good backup, and a red strip across the top of every page if backups fail or no good backup has been made for 36 hours.
@@ -67,11 +83,11 @@ The script first opens and checks the files and stops with "Nothing was changed"
 ## 5. Upgrading and rolling back
 ```bash
 git pull
-docker compose -f docker-compose.prod.yml exec backup sh -c 'mongodump --uri="mongodb://mongo:27017/ajay?replicaSet=rs0" --archive=/backups/pre-upgrade.gz --gzip'
-docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml run --rm backup --once      # a backup first
+docker compose -f docker-compose.prod.yml --profile web up -d --build
 docker compose -f docker-compose.prod.yml logs -f api      # watch for errors
 ```
-Rollback: `git checkout <previous tag>` and run the `up -d --build` again; if data was damaged, restore the pre-upgrade dump. Schema changes so far are additive, so no migration step is needed.
+Rollback: `git checkout <previous tag>` and run the `up -d --build` again; if data was damaged, restore that backup. Schema changes so far are additive, so no migration step is needed.
 
 ## 6. Security checklist
 - Only 22/80/443 open; MongoDB is **not** published. SSH with keys only; disable password login.

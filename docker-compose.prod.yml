@@ -73,7 +73,8 @@ services:
       - ./backups:/backups
       - uploads:/uploads:ro
       - ./docker/backup.sh:/scripts/backup.sh:ro
-    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    # Git on Windows gives the script Windows line endings, which a Linux shell cannot read: they are taken out first
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' < /scripts/backup.sh > /tmp/backup.sh && exec /bin/sh /tmp/backup.sh \"$$@\"", "backup"]
     healthcheck:                                         # "unhealthy" in `docker compose ps` when the last backup failed
       test: ["CMD-SHELL", "grep -q '\"status\":\"ok\"' /backups/status.json"]
       interval: 5m

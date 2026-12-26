@@ -18,7 +18,7 @@ plain() {   # print a backup file as plain data, decrypting if needed
 # (a wrong passphrase or a damaged file must never reach `mongorestore --drop`).
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 plain "$DB" > "$WORK/db" || { echo "Could not open $DB (wrong passphrase?). Nothing was changed." >&2; exit 3; }
-[ "$(od -An -tx1 -N4 "$WORK/db" | tr -d ' \n')" = "6de29981" ] || { echo "$DB is not a valid database backup (or the passphrase is wrong). Nothing was changed." >&2; exit 3; }
+gzip -t < "$WORK/db" 2>/dev/null && [ "$(gzip -dc < "$WORK/db" 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = "6de29981" ] || { echo "$DB is not a valid database backup (or the passphrase is wrong). Nothing was changed." >&2; exit 3; }
 if [ -n "$UP" ]; then
   [ -f "$UP" ] || { echo "photos backup not found: $UP" >&2; exit 2; }
   plain "$UP" > "$WORK/up" || { echo "Could not open $UP. Nothing was changed." >&2; exit 3; }
