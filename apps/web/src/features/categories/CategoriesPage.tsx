@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { api } from '@/lib/api';
+import { phone } from '@/lib/phone';
 import { photoForm } from '@/lib/photo';
 import { type Category, findIn, inOrder, readFiles, type Row, saveRows } from './categoryFiles';
 
@@ -138,7 +139,7 @@ function ManyPictures({ tree, onClose }: { tree: Category[]; onClose: () => void
       <p className="text-sm text-muted">The file name says where a picture belongs. Categories that do not exist yet are added.</p>
       <ul className="list-disc space-y-1 pl-5 text-sm"><li><b>Ring (Gents).jpg</b>: category Ring, for gents</li><li><b>Payal - Lari Payal (Ladies).jpg</b>: design Lari Payal of Payal</li></ul>
       <Field label="Metal" hint="Gold and silver pictures are uploaded one after the other."><select className={inputCls} value={metal} disabled={save.isPending} onChange={e => { setMetal(e.target.value); setResult({}); }}><option value="">Choose…</option>{METALS.map(m => <option key={m} value={m}>{METAL_LABEL[m]}</option>)}</select></Field>
-      <Field label="Pictures" hint="Choose all of them together: click the first, then the last with Shift held down."><input type="file" accept="image/*" multiple className="block w-full text-sm" disabled={save.isPending} onChange={e => { setFiles([...(e.target.files ?? [])]); setResult({}); }} /></Field>
+      <Field label="Pictures" hint={phone ? 'Choose all of them together: hold the first one, then tap the others.' : 'Choose all of them together: click the first, then the last with Shift held down.'}><input type="file" accept="image/*" multiple className="block w-full text-sm" disabled={save.isPending} onChange={e => { setFiles([...(e.target.files ?? [])]); setResult({}); }} /></Field>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={replace} disabled={save.isPending} onChange={e => setReplace(e.target.checked)} />Replace pictures that are there already</label>
       {rows.length > 0 && <div className="max-h-64 overflow-y-auto rounded border border-line"><table className="w-full text-sm"><tbody>{rows.map(r => (
         <tr key={key(r)} className="border-b border-line last:border-0"><td className="p-2">{r.sub ? <><span className="text-muted">{r.name} › </span>{r.sub}</> : <b>{r.name}</b>}<div className="text-xs text-muted">{r.groups.map(g => GROUP_LABEL[g]).join(', ')}</div></td>

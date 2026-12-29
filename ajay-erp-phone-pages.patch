@@ -1,0 +1,631 @@
+diff --git a/apps/web/public/in-app.json b/apps/web/public/in-app.json
+new file mode 100644
+index 0000000..df5f561
+--- /dev/null
++++ b/apps/web/public/in-app.json
+@@ -0,0 +1 @@
++{ "pagesForTheApp": 1 }
+diff --git a/apps/web/src/app/PhoneFrame.tsx b/apps/web/src/app/PhoneFrame.tsx
+new file mode 100644
+index 0000000..3028f09
+--- /dev/null
++++ b/apps/web/src/app/PhoneFrame.tsx
+@@ -0,0 +1,34 @@
++import { useEffect, useRef, type ReactNode } from 'react';
++import { useSync } from '@/offline/store';
++import { phone } from '@/lib/phone';
++import { labelTables } from '@/lib/phoneTables';
++
++/** The Back button of the phone closes an open window first. false = nothing was open, so the app goes one page back. */
++function back() {
++  const open = [...document.querySelectorAll('[role=dialog]')].pop();
++  const close = open && [...open.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Close' || /^(Close|Cancel)$/.test(b.textContent?.trim() ?? ''));
++  close?.click();
++  return !!close;
++}
++
++/** The frame of a page inside the Android app: no header, no menu and no branch choice, because the app has them. The till is bright too, like the app. */
++export function PhoneFrame({ children }: { children: ReactNode }) {
++  const main = useRef<HTMLElement>(null), open = useSync(s => s.counts.pending + s.counts.unsure + s.counts.failed);
++  useEffect(() => { phone?.waiting(open); }, [open]);         // the app does not let anybody sign out before these are settled
++  useEffect(() => {
++    document.documentElement.classList.add('in-app');
++    (window as any).ajayBack = back;
++    let planned = 0, title = '';
++    const look = () => {
++      planned = 0;
++      labelTables(document);
++      const now = main.current?.querySelector('h1')?.textContent?.trim() ?? '';
++      if (now && now !== title) phone?.title(title = now);               // the app shows it in its own title bar
++    };
++    const seen = new MutationObserver(() => { planned ||= requestAnimationFrame(look); });
++    seen.observe(document.body, { childList: true, subtree: true, characterData: true });
++    look();
++    return () => { seen.disconnect(); cancelAnimationFrame(planned); };
++  }, []);
++  return <div className="h-full bg-canvas text-ink"><main ref={main} className="h-full overflow-y-auto">{children}</main></div>;
++}
+diff --git a/apps/web/src/app/Shell.tsx b/apps/web/src/app/Shell.tsx
+index 5d6f88c..628a196 100644
+--- a/apps/web/src/app/Shell.tsx
++++ b/apps/web/src/app/Shell.tsx
+@@ -8,6 +8,8 @@ import { RateStrip } from '@/features/rates/RateStrip';
+ import { useAuth } from '@/lib/auth';
+ import { useActiveBranch, useBranches } from '@/lib/hooks';
+ import { NAV, canSee, visibleNav } from '@/lib/nav';
++import { phone } from '@/lib/phone';
++import { PhoneFrame } from './PhoneFrame';
+ 
+ const linkCls = ({ isActive }: { isActive: boolean }) =>
+   `flex items-center gap-3 rounded px-3 py-2 text-sm ${isActive ? 'bg-gold-wash font-medium text-gold-deep' : 'hover:bg-gold-wash'}`;
+@@ -20,7 +22,9 @@ export function Shell() {
+   const counter = loc.pathname.startsWith('/pos');                        // the till is dark, everything else is bright
+   const groups = visibleNav(user.role);
+   const here = NAV.flatMap(g => g.items).filter(i => i.to !== '/').find(i => loc.pathname.startsWith(i.to));
+-  const allowed = !here || canSee(here, user.role);
++  const allowed = !here || here.to === '/sync' || canSee(here, user.role);   // /sync: everybody sees what waits on this device; the owner's part of the page checks the role itself
++  const page = allowed ? <Outlet /> : <div className="p-6"><h1 className="font-display text-2xl">Not available</h1><p className="mt-2 text-sm text-muted">Your role does not have access to this screen.</p></div>;
++  if (phone) return <PhoneFrame>{page}</PhoneFrame>;
+ 
+   return (
+     <div className={`${counter ? 'counter' : ''} flex h-full flex-col bg-canvas text-ink`}>
+@@ -53,7 +57,7 @@ export function Shell() {
+           </nav>
+           <main className="min-h-0 flex-1 overflow-y-auto">
+             {user?.role === 'ADMIN' && <BackupBanner />}
+-            {allowed ? <Outlet /> : <div className="p-6"><h1 className="font-display text-2xl">Not available</h1><p className="mt-2 text-sm text-muted">Your role does not have access to this screen.</p></div>}
++            {page}
+           </main>
+         </div>
+       </div>
+diff --git a/apps/web/src/components/ui/SendPdf.tsx b/apps/web/src/components/ui/SendPdf.tsx
+index aa28ee3..68aa7f4 100644
+--- a/apps/web/src/components/ui/SendPdf.tsx
++++ b/apps/web/src/components/ui/SendPdf.tsx
+@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
+ import { whatsappLink } from '@ajay/shared';
+ import { apiBlob } from '@/lib/api';
+ import { downloadFile } from '@/lib/files';
++import { giveToPhone, phone } from '@/lib/phone';
+ import { Button } from './Button';
+ 
+ /**
+@@ -10,6 +11,7 @@ import { Button } from './Button';
+  */
+ export function SendPdf({ path, filename, text, mobile, label = 'Send to customer' }: { path: string; filename: string; text: string; mobile?: string; label?: string }) {
+   const m = useMutation({ mutationFn: async () => {
++    if (phone) { await giveToPhone(await apiBlob(path), filename, 'share', text); return ''; }
+     const nav: any = navigator, sharable = (f: File) => !!nav.canShare?.({ files: [f] });
+     if (sharable(new File([''], filename, { type: 'application/pdf' }))) {
+       const file = new File([await apiBlob(path)], filename, { type: 'application/pdf' });
+diff --git a/apps/web/src/features/categories/CategoriesPage.tsx b/apps/web/src/features/categories/CategoriesPage.tsx
+index 2acb4ce..b51db05 100644
+--- a/apps/web/src/features/categories/CategoriesPage.tsx
++++ b/apps/web/src/features/categories/CategoriesPage.tsx
+@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
+ import { Field, Input, inputCls } from '@/components/ui/Field';
+ import { Modal } from '@/components/ui/Modal';
+ import { api } from '@/lib/api';
++import { phone } from '@/lib/phone';
+ import { photoForm } from '@/lib/photo';
+ import { type Category, findIn, inOrder, readFiles, type Row, saveRows } from './categoryFiles';
+ 
+@@ -138,7 +139,7 @@ function ManyPictures({ tree, onClose }: { tree: Category[]; onClose: () => void
+       <p className="text-sm text-muted">The file name says where a picture belongs. Categories that do not exist yet are added.</p>
+       <ul className="list-disc space-y-1 pl-5 text-sm"><li><b>Ring (Gents).jpg</b>: category Ring, for gents</li><li><b>Payal - Lari Payal (Ladies).jpg</b>: design Lari Payal of Payal</li></ul>
+       <Field label="Metal" hint="Gold and silver pictures are uploaded one after the other."><select className={inputCls} value={metal} disabled={save.isPending} onChange={e => { setMetal(e.target.value); setResult({}); }}><option value="">Choose…</option>{METALS.map(m => <option key={m} value={m}>{METAL_LABEL[m]}</option>)}</select></Field>
+-      <Field label="Pictures" hint="Choose all of them together: click the first, then the last with Shift held down."><input type="file" accept="image/*" multiple className="block w-full text-sm" disabled={save.isPending} onChange={e => { setFiles([...(e.target.files ?? [])]); setResult({}); }} /></Field>
++      <Field label="Pictures" hint={phone ? 'Choose all of them together: hold the first one, then tap the others.' : 'Choose all of them together: click the first, then the last with Shift held down.'}><input type="file" accept="image/*" multiple className="block w-full text-sm" disabled={save.isPending} onChange={e => { setFiles([...(e.target.files ?? [])]); setResult({}); }} /></Field>
+       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={replace} disabled={save.isPending} onChange={e => setReplace(e.target.checked)} />Replace pictures that are there already</label>
+       {rows.length > 0 && <div className="max-h-64 overflow-y-auto rounded border border-line"><table className="w-full text-sm"><tbody>{rows.map(r => (
+         <tr key={key(r)} className="border-b border-line last:border-0"><td className="p-2">{r.sub ? <><span className="text-muted">{r.name} › </span>{r.sub}</> : <b>{r.name}</b>}<div className="text-xs text-muted">{r.groups.map(g => GROUP_LABEL[g]).join(', ')}</div></td>
+diff --git a/apps/web/src/features/messages/WhatsAppDialog.tsx b/apps/web/src/features/messages/WhatsAppDialog.tsx
+index 6e37a9e..cde3bef 100644
+--- a/apps/web/src/features/messages/WhatsAppDialog.tsx
++++ b/apps/web/src/features/messages/WhatsAppDialog.tsx
+@@ -2,6 +2,7 @@ import { useState } from 'react';
+ import { whatsappLink, whatsappNumber } from '@ajay/shared';
+ import { Button } from '@/components/ui/Button';
+ import { Modal } from '@/components/ui/Modal';
++import { phone } from '@/lib/phone';
+ 
+ /** Opens WhatsApp with the message ready. The shop's own WhatsApp sends it; nothing goes through our server. */
+ export function WhatsAppDialog({ customer, initialText, hint, onClose }: { customer: { name?: string; mobile?: string; smsOptOut?: boolean }; initialText: string; hint?: string; onClose: () => void }) {
+@@ -13,6 +14,6 @@ export function WhatsAppDialog({ customer, initialText, hint, onClose }: { custo
+       <textarea className="w-full rounded border border-line bg-surface px-3 py-2 text-sm" rows={5} maxLength={1000} value={text} onChange={e => setText(e.target.value)} />
+       {hint && <p className="text-xs text-muted">{hint}</p>}
+       <p className="text-xs text-muted">This opens WhatsApp with the message ready; you press Send there. Files cannot be attached automatically.</p>
+-      <Button variant="primary" className="w-full" disabled={!link || !text.trim() || !!customer.smsOptOut} onClick={() => { window.open(link!, '_blank', 'noopener'); onClose(); }}>Open WhatsApp</Button>
++      <Button variant="primary" className="w-full" disabled={!link || !text.trim() || !!customer.smsOptOut} onClick={() => { if (phone) location.assign(link!); else window.open(link!, '_blank', 'noopener'); onClose(); }}>Open WhatsApp</Button>
+     </Modal>);
+ }
+diff --git a/apps/web/src/features/pos/PosPage.tsx b/apps/web/src/features/pos/PosPage.tsx
+index 8322f45..479070b 100644
+--- a/apps/web/src/features/pos/PosPage.tsx
++++ b/apps/web/src/features/pos/PosPage.tsx
+@@ -14,6 +14,7 @@ import { applyLocalSale, loadPricing, localReady, localSchemes, rateMap } from '
+ import { ReceiptData, printProvisional } from '@/offline/receipt';
+ import { uploadPhoto } from '@/lib/photo';
+ import { newId } from '@/offline/db';
++import { phone } from '@/lib/phone';
+ import { useSync } from '@/offline/store';
+ import { FINISH_TIMEOUT_MS, cutOffSales, enqueue, holdSale, nextProvisionalNo, releaseSale } from '@/offline/sync';
+ import { AdvancePanel, DairyPanel, SchemeLite } from './AccountPanels';
+@@ -266,7 +267,7 @@ export function PosPage() {
+       {local && (
+         <div className="border-b border-warn bg-gold-wash px-4 py-2 text-sm text-warn" role="status">
+           {ready.data === false
+-            ? 'This device has not downloaded the catalog yet. Connect to the internet once to use it offline.'
++            ? phone ? 'No internet. Go back and use Sell: it works without internet too.' : 'This device has not downloaded the catalog yet. Connect to the internet once to use it offline.'
+             : 'Working offline — bills are saved on this device and sent when the internet is back.'}
+           {forceLocal && online && <button className="ml-3 underline" onClick={() => setForceLocal(false)}>Try online again</button>}
+         </div>)}
+@@ -291,7 +292,7 @@ export function PosPage() {
+             {cart.length === 0 ? (
+               <div className="rounded-lg border border-dashed border-line p-8 text-center text-muted">
+                 <p className="font-display text-xl text-ink">Start the bill</p>
+-                <p className="mt-1 text-sm">Scan the QR on a tag or search for an item on the left.</p>
++                <p className="mt-1 text-sm">Scan the QR on a tag or search for an item{phone ? '' : ' on the left'}.</p>
+               </div>
+             ) : (
+               <table className="w-full text-sm">
+diff --git a/apps/web/src/features/products/TagDialog.tsx b/apps/web/src/features/products/TagDialog.tsx
+index 1ddd629..abb1b01 100644
+--- a/apps/web/src/features/products/TagDialog.tsx
++++ b/apps/web/src/features/products/TagDialog.tsx
+@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
+ import { useState } from 'react';
+ import { api } from '@/lib/api';
+ import { useActiveBranch } from '@/lib/hooks';
++import { phone } from '@/lib/phone';
+ import { Button } from '@/components/ui/Button';
+ import { inputCls } from '@/components/ui/Field';
+ import { TagLabelData, b64ToBytes, printBytesOverUsb, printLabelsInBrowser } from './tagPrint';
+@@ -41,11 +42,11 @@ export function TagDialog({ initial, onClose }: { initial: TagItem[]; onClose: (
+               <label className="text-sm text-muted">Copies <input type="number" min={1} max={50} value={i.copies} onChange={e => setCopies(i.productId, Number(e.target.value))} className={`${inputCls} num ml-1 !w-16`} /></label>
+             </li>))}
+         </ul>
+-        <fieldset className="mt-4 space-y-2 text-sm">
++        {!phone && <fieldset className="mt-4 space-y-2 text-sm">
+           <legend className="mb-1 font-medium">How to print</legend>
+           <label className="flex gap-2"><input type="radio" checked={method === 'browser'} onChange={() => setMethod('browser')} /> <span><b>Browser print</b> — works with any label printer that has a driver installed</span></label>
+           <label className={`flex gap-2 ${hasUsb ? '' : 'opacity-50'}`}><input type="radio" disabled={!hasUsb} checked={method === 'usb'} onChange={() => setMethod('usb')} /> <span><b>Direct USB</b> — sends the printer’s own language (Chrome/Edge). {hasUsb ? '' : 'Not available in this browser.'}</span></label>
+-        </fieldset>
++        </fieldset>}
+         {(print.error || msg) && <p className={`mt-3 text-sm ${print.error ? 'text-danger' : 'text-ok'}`} role="status">{print.error ? (print.error as Error).message : msg}</p>}
+         <div className="mt-6 flex flex-wrap justify-between gap-2">
+           <Button onClick={() => print.mutate(true)} disabled={!branch} busy={print.isPending}>Print a test tag</Button>
+diff --git a/apps/web/src/features/products/tagPrint.ts b/apps/web/src/features/products/tagPrint.ts
+index 666703d..a75b239 100644
+--- a/apps/web/src/features/products/tagPrint.ts
++++ b/apps/web/src/features/products/tagPrint.ts
+@@ -1,4 +1,5 @@
+ import QRCode from 'qrcode';
++import { phone } from '@/lib/phone';
+ 
+ export interface TagLabelData { shortName: string; sku: string; grade: string; gross: string; net: string; branchName: string; qr: string }
+ export type TagSize = '40x25' | '50x25';
+@@ -21,6 +22,7 @@ export async function printLabelsInBrowser(items: { label: TagLabelData; copies:
+     .tag{width:${w}mm;height:25mm;padding:1.3mm;display:flex;gap:1mm;page-break-after:always;overflow:hidden}
+     .txt{flex:1;min-width:0;display:flex;flex-direction:column;font-size:6.5pt;line-height:1.2}.n{font-size:8pt}.c{font-size:5.6pt;line-height:1.4}.br{margin-top:auto;font-size:5.5pt}
+     .txt span,.n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qr{width:16mm;height:16mm;align-self:center}.qr svg{width:100%;height:100%}</style>${tags.join('')}`;
++  if (phone) return phone.print(html, 'Tags');               // the window inside the app cannot print by itself
+   const f = document.createElement('iframe');
+   Object.assign(f.style, { position: 'fixed', width: '0', height: '0', border: '0' });
+   document.body.appendChild(f);
+diff --git a/apps/web/src/features/reports/ReportsPage.tsx b/apps/web/src/features/reports/ReportsPage.tsx
+index 8e05aca..86d8615 100644
+--- a/apps/web/src/features/reports/ReportsPage.tsx
++++ b/apps/web/src/features/reports/ReportsPage.tsx
+@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth';
+ import { addDaysIST, fyRangeIST, lastMonthIST, monthStartIST, todayIST } from '@/lib/format';
+ import { downloadFile } from '@/lib/files';
+ import { useBranches } from '@/lib/hooks';
++import { phone } from '@/lib/phone';
+ import { Button } from '@/components/ui/Button';
+ import { inputCls } from '@/components/ui/Field';
+ import { CustomerPicker } from '@/features/pos/CustomerPicker';
+@@ -62,9 +63,10 @@ export function ReportsPage() {
+   return (
+     <div className="mx-auto max-w-6xl p-6">
+       <h1 className="font-display text-2xl">Reports</h1>
++      {phone ? <select aria-label="Report" className={`${inputCls} mt-4 font-medium`} value={key} onChange={e => setKey(e.target.value)}>{defs.map(d => <option key={d.key} value={d.key}>{d.label}</option>)}</select> : (
+       <div role="tablist" className="mt-4 flex flex-wrap gap-1 border-b border-line">
+         {defs.map(d => <button key={d.key} role="tab" aria-selected={key === d.key} onClick={() => setKey(d.key)} className={`px-3 py-2 text-sm ${key === d.key ? 'border-b-2 border-gold font-medium text-gold-deep' : 'text-muted hover:text-ink'}`}>{d.label}</button>)}
+-      </div>
++      </div>)}
+ 
+       <div className="mt-4 flex flex-wrap items-end gap-3">
+         <label className="text-sm text-muted">From<input type="date" className={`${inputCls} mt-1`} value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+diff --git a/apps/web/src/index.css b/apps/web/src/index.css
+index 8ba298b..f13663a 100644
+--- a/apps/web/src/index.css
++++ b/apps/web/src/index.css
+@@ -21,3 +21,64 @@ body { @apply bg-canvas text-ink font-sans antialiased; font-variant-numeric: ta
+ :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+ @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+ .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
++
++/*
++ * Inside the Android app (html.in-app, see app/PhoneFrame.tsx). Everything here starts with .in-app, so the web panel does not change.
++ * On a phone: a wide table becomes a list of cards, a window becomes a sheet from below, and everything to press or fill is big enough for a thumb.
++ */
++.in-app main h1, .in-app kbd { display: none; }                          /* the app shows the title in its own bar; a phone has no F keys */
++@media (max-width: 767px) {
++  .in-app main > .p-6 { padding: 14px 14px 40px; }
++  .in-app main > .p-6 > a:first-child { display: none; }                 /* "← Customers": the app has its own way back */
++  .in-app main > .p-6 > :first-child, .in-app main > .p-6 > h1 + *, .in-app main > .p-6 > :first-child:has(> h1:only-child) + * { margin-top: 0; }
++
++  /* fields and buttons */
++  .in-app input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]), .in-app select, .in-app textarea { min-height: 44px; font-size: 16px; }
++  .in-app input[type=checkbox], .in-app input[type=radio] { width: 20px; height: 20px; flex: none; }
++  .in-app select { background: var(--paper); }
++  .in-app button.px-4 { min-height: 42px; }
++  .in-app button.px-4:not(.border, .bg-gold, .bg-danger, [role=tab]) { border: 1px solid var(--line); background: var(--paper); }   /* without a mouse a plain word does not look like a button */
++  .in-app main .max-w-xs { max-width: none; }
++  .in-app main .flex-wrap > select, .in-app main .flex-wrap > label:has(> select, > input[type=date]) { display: block; flex: 1 1 40%; min-width: 0; margin-top: 0; }   /* the choices above a list: two in a line */
++  .in-app main .flex-wrap > label > input[type=date], .in-app main .flex-wrap > label > select { display: block; width: 100% !important; margin: 4px 0 0; }
++  .in-app .justify-between, .in-app main .flex:has(> button.px-4 + button.px-4) { flex-wrap: wrap; }
++  .in-app main > .p-6 > p.mt-1 { margin-top: 10px; }
++  .in-app .grid > * { min-width: 0; }
++  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3, .sm\:grid-cols-4) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }      /* the tiles with the figures */
++  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3, .sm\:grid-cols-4) > .p-4 { padding: 12px; }
++  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3, .sm\:grid-cols-4) .text-2xl { font-size: 17px; line-height: 24px; }
++  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3) > :last-child:nth-child(odd) { grid-column: 1 / -1; }
++  .in-app main .grid .num:not(td), .in-app main p.num { white-space: normal; text-align: left; }
++
++  /* tabs */
++  .in-app [role=tablist] { flex-wrap: wrap; gap: 8px; border: 0; }
++  .in-app [role=tab] { flex: none; white-space: nowrap; padding: 9px 16px; border: 1px solid var(--line); border-radius: 99px; background: var(--paper); }
++  .in-app [role=tab][aria-selected=true] { border-color: var(--gold); background: var(--gold-wash); }
++
++  /* windows */
++  .in-app [role=dialog].p-4 { align-items: flex-end; margin: 0 !important; padding: 0; }
++  .in-app [role=dialog].p-4 > .bg-paper { max-width: none; max-height: 94vh; border-width: 1px 0 0; border-radius: 16px 16px 0 0; padding: 18px 16px 24px; }
++  .in-app .justify-between:has(> [aria-label=Close]) { flex-wrap: nowrap; }
++  .in-app [aria-label=Close] { min-width: 42px; min-height: 42px; font-size: 18px; }
++
++  /* the till: one page instead of three parts that each scroll */
++  .in-app main > .h-full { height: auto; }
++  .in-app main .grid.min-h-0 { display: block; }
++  .in-app main .grid.min-h-0 > section { overflow: visible; }
++
++  /* tables */
++  .in-app .cards, .in-app .cards tbody, .in-app .cards tfoot { display: block; }
++  .in-app .cards thead { display: none; }
++  .in-app .cards tr { display: block; padding: 12px 14px; }
++  .in-app .cards td { display: flow-root; padding: 3px 0; text-align: right; }
++  .in-app .cards td::before { content: attr(data-label); float: left; max-width: 48%; padding-right: 12px; color: var(--muted); font-weight: 400; text-align: left; white-space: normal; }
++  .in-app .cards td[data-title] { padding-top: 0; font-size: 16px; font-weight: 600; text-align: left; }                                   /* the first column is the title of the card */
++  .in-app .cards td[data-title] .text-xs { font-weight: 400; }
++  .in-app .cards td[data-title]::before, .in-app .cards td[data-tick]::before, .in-app .cards td[data-wide]::before { content: none; }
++  .in-app .cards td[data-tick] { float: right; padding: 4px 0 4px 16px; }
++  .in-app .cards td[data-wide] { text-align: left; }
++  .in-app .cards td:empty { display: none; }
++  .in-app .cards.plain tr { display: flex; flex-wrap: wrap; gap: 2px 14px; }                                  /* a table without headings */
++  .in-app .cards.plain td { padding: 2px 0; text-align: left; }
++  .in-app .cards.plain td::before { content: none; }
++}
+diff --git a/apps/web/src/lib/api.ts b/apps/web/src/lib/api.ts
+index 64aaf8a..8cd12f6 100644
+--- a/apps/web/src/lib/api.ts
++++ b/apps/web/src/lib/api.ts
+@@ -1,4 +1,5 @@
+ import { storedAuth, useAuth } from './auth';
++import { phone, renewFromPhone } from './phone';
+ 
+ const BASE = '/api/v1';
+ 
+@@ -16,6 +17,11 @@ const oneTab = <T>(work: () => Promise<T>): Promise<T> => (navigator.locks ? nav
+ /** One refresh at a time, shared by every request that hits a 401. */
+ export function refreshSession() {
+   refreshing ??= oneTab(async () => {
++    if (phone) {
++      const r = await renewFromPhone(useAuth.getState().accessToken);
++      if (r.state === 'ok') useAuth.setState({ accessToken: r.accessToken });
++      return r.state;
++    }
+     const mine = useAuth.getState(), saved = storedAuth();
+     let code = saved?.user?.id === mine.user?.id && saved?.refreshToken ? saved.refreshToken : mine.refreshToken;
+     for (let again = true; ; again = false) {
+diff --git a/apps/web/src/lib/auth.ts b/apps/web/src/lib/auth.ts
+index 11fa378..564d593 100644
+--- a/apps/web/src/lib/auth.ts
++++ b/apps/web/src/lib/auth.ts
+@@ -1,8 +1,11 @@
+ import type { AuthUser } from '@ajay/shared';
+ import { create } from 'zustand';
+ import { persist } from 'zustand/middleware';
++import { phone, phoneSession } from './phone';
+ 
+ const AUTH_KEY = 'ajay-auth';
++/** Inside the Android app its sign-in is used. The refresh code stays with the app; the word only says that there is one. */
++const lent = phone ? phoneSession() : null;
+ 
+ interface AuthState {
+   user: AuthUser | null;
+@@ -16,13 +19,13 @@ interface AuthState {
+ }
+ 
+ export const useAuth = create<AuthState>()(persist((set, get) => ({
+-  user: null, accessToken: null, refreshToken: null, activeBranchId: null,
++  user: lent?.user ?? null, accessToken: lent?.accessToken ?? null, refreshToken: lent ? 'in the app' : null, activeBranchId: lent?.branchId ?? null,
+   setSession: (t, user) => set({ ...t, user,
+     activeBranchId: get().activeBranchId && user.branchIds.includes(get().activeBranchId!) ? get().activeBranchId : (user.branchIds[0] ?? null) }),
+   setTokens: t => set(t),
+   setBranch: id => set({ activeBranchId: id }),
+-  logout: () => set({ user: null, accessToken: null, refreshToken: null }),
+-}), { name: AUTH_KEY, partialize: s => ({ user: s.user, refreshToken: s.refreshToken, activeBranchId: s.activeBranchId }) }));
++  logout: () => { set({ user: null, accessToken: null, refreshToken: null }); phone?.signedOut(); },
++}), { name: AUTH_KEY, partialize: (s): Partial<AuthState> => (phone ? {} : { user: s.user, refreshToken: s.refreshToken, activeBranchId: s.activeBranchId }) }));
+ 
+ /** What the browser has stored now. Another tab may have renewed the sign-in since this tab read it. */
+ export function storedAuth(): { user: AuthUser | null; refreshToken: string | null; activeBranchId: string | null } | null {
+diff --git a/apps/web/src/lib/files.ts b/apps/web/src/lib/files.ts
+index 55390fa..6c74e34 100644
+--- a/apps/web/src/lib/files.ts
++++ b/apps/web/src/lib/files.ts
+@@ -1,11 +1,14 @@
+ import type { Paper } from '@ajay/shared';
+ import { apiBlob } from './api';
++import { fileNameOf, giveToPhone, phone } from './phone';
+ 
+ /** Opens a server PDF in a new tab (the tab is opened first so the browser's pop-up blocker allows it). */
+ export async function openPdf(path: string, size?: Paper) {
++  const full = size ? `${path}${path.includes('?') ? '&' : '?'}size=${size}` : path;
++  if (phone) return giveToPhone(await apiBlob(full), fileNameOf(path), 'open');
+   const tab = window.open('', '_blank');
+   try {
+-    const url = URL.createObjectURL(await apiBlob(size ? `${path}${path.includes('?') ? '&' : '?'}size=${size}` : path));
++    const url = URL.createObjectURL(await apiBlob(full));
+     if (tab) tab.location.href = url; else window.location.href = url;
+     setTimeout(() => URL.revokeObjectURL(url), 60_000);
+   } catch (e) { tab?.close(); throw e; }
+@@ -13,6 +16,7 @@ export async function openPdf(path: string, size?: Paper) {
+ 
+ /** Opens a PDF the server draws from what we send (e.g. a template preview before saving). */
+ export async function openPdfFrom(path: string, body: object) {
++  if (phone) return giveToPhone(await apiBlob(path, body), fileNameOf(path), 'open');
+   const tab = window.open('', '_blank');
+   try {
+     const url = URL.createObjectURL(await apiBlob(path, body));
+@@ -24,6 +28,7 @@ export async function openPdfFrom(path: string, body: object) {
+ /** Downloads a server file (CSV, PDF…) with the sign-in token. */
+ export async function downloadFile(path: string, filename: string) {
+   const blob = await apiBlob(path);
++  if (phone) return giveToPhone(blob, filename, 'share');
+   const url = URL.createObjectURL(blob), a = document.createElement('a');
+   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+   setTimeout(() => URL.revokeObjectURL(url), 30_000);
+diff --git a/apps/web/src/lib/phone.ts b/apps/web/src/lib/phone.ts
+new file mode 100644
+index 0000000..d3a1a9e
+--- /dev/null
++++ b/apps/web/src/lib/phone.ts
+@@ -0,0 +1,52 @@
++import type { AuthUser } from '@ajay/shared';
++
++/**
++ * The Android app shows the pages of the ERP in a window of its own (its menu "Advanced") and gives that window `window.AjayApp`.
++ * Then the app's sign-in and branch are used, PDFs and prints go to the phone, and nothing is kept for work without internet:
++ * the app has its own screens for that. In a normal browser `phone` is undefined and nothing here is used.
++ *
++ * The other side is ErpPageActivity.java in the app's repository. Change both together.
++ */
++interface Bridge {
++  /** JSON of PhoneSession. */
++  session(): string;
++  /** Asks for a new access token; the answer comes to window.ajayRenewed. */
++  renew(rejected: string): void;
++  /** The ERP ended the session: the app goes to its own sign-in. */
++  signedOut(): void;
++  /** These pages know the app. (The app also looks for /in-app.json first: an ERP from before does not have it, and has to be updated.) */
++  ready(): void;
++  title(text: string): void;
++  /** Entries made on these pages that the ERP has not confirmed yet. */
++  waiting(count: number): void;
++  file(base64: string, name: string, type: string, action: 'open' | 'share', text: string): void;
++  print(html: string, name: string): void;
++}
++export interface PhoneSession { user: AuthUser; accessToken: string | null; branchId: string | null }
++type Renewed = { state: 'ok'; accessToken: string } | { state: 'denied' | 'offline' };
++
++export const phone: Bridge | undefined = typeof window === 'undefined' ? undefined : (window as any).AjayApp;
++
++export function phoneSession(): PhoneSession | null {
++  try { const s = JSON.parse(phone!.session()); return s?.user?.id ? s : null; } catch { return null; }
++}
++
++/** The app renews its own sign-in and passes the new token on. Two parties using one refresh code would end the session. */
++export const renewFromPhone = (rejected: string | null) => new Promise<Renewed>(done => {
++  const timer = setTimeout(() => done({ state: 'offline' }), 45_000);
++  (window as any).ajayRenewed = (r: Renewed) => { clearTimeout(timer); done(r); };
++  phone!.renew(rejected ?? '');
++});
++
++const base64 = (blob: Blob) => new Promise<string>((ok, bad) => {
++  const r = new FileReader();
++  r.onload = () => ok(String(r.result).replace(/^[^,]*,/, '')); r.onerror = () => bad(new Error('The file could not be read'));
++  r.readAsDataURL(blob);
++});
++/** Opens a file with an app of the phone, or its share list (WhatsApp, Drive, e-mail…). */
++export async function giveToPhone(blob: Blob, name: string, action: 'open' | 'share', text = '') {
++  phone!.file(await base64(blob), name, blob.type || 'application/octet-stream', action, text);
++}
++
++/** /loans/65f…/receipt/pdf?size=A5 → loans-receipt.pdf */
++export const fileNameOf = (path: string) => `${path.split('?')[0].split('/').filter(p => p && p !== 'pdf' && !/^[0-9a-f]{24}$/.test(p)).join('-') || 'file'}.pdf`;
+diff --git a/apps/web/src/lib/phoneTables.ts b/apps/web/src/lib/phoneTables.ts
+new file mode 100644
+index 0000000..d431d4d
+--- /dev/null
++++ b/apps/web/src/lib/phoneTables.ts
+@@ -0,0 +1,25 @@
++/**
++ * Tables on a phone: each row becomes a small card (see .in-app in index.css). For that every cell needs the heading of its column,
++ * which is read here from the table itself, so the pages do not have to know about it.
++ */
++export function labelTables(root: ParentNode) {
++  root.querySelectorAll('table').forEach(table => {
++    const heads = [...(table.tHead?.rows ?? [])].pop(), first = heads ?? table.rows[0], labels: string[] = [];
++    if (!first) return;
++    for (const h of first.cells) for (let i = 0; i < h.colSpan; i++) labels.push(heads ? (h.textContent ?? '').trim() : '');
++    set(table, 'cards', labels.length > 3); set(table, 'plain', !heads);                                      // three columns fit on a phone
++    for (const part of [...table.tBodies, ...(table.tFoot ? [table.tFoot] : [])]) for (const row of part.rows) {
++      let at = 0, titled = false;
++      for (const cell of row.cells) {
++        const wide = cell.colSpan > 1, tick = at === 0 && !wide && !cell.textContent?.trim() && !!cell.querySelector('input'), title: boolean = !wide && !tick && !titled;
++        put(cell, 'data-label', wide ? '' : labels[at] ?? ''); put(cell, 'data-wide', wide ? 'yes' : ''); put(cell, 'data-tick', tick ? 'yes' : ''); put(cell, 'data-title', title ? 'yes' : '');
++        titled ||= title; at += cell.colSpan;
++      }
++    }
++  });
++}
++/** Only real changes are written: each one would wake the observer again. */
++const set = (table: HTMLElement, name: string, on: boolean) => { if (table.classList.contains(name) !== on) table.classList.toggle(name, on); };
++function put(cell: HTMLElement, name: string, value: string) {
++  if (value ? cell.getAttribute(name) !== value : cell.hasAttribute(name)) { if (value) cell.setAttribute(name, value); else cell.removeAttribute(name); }
++}
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+index ceb93f5..5221b06 100644
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -5,9 +5,11 @@ import React from 'react';
+ import { createRoot } from 'react-dom/client';
+ import { registerSW } from 'virtual:pwa-register';
+ import { App } from './app/App';
++import { phone } from './lib/phone';
+ import './index.css';
+ 
+-registerSW({ immediate: true });   // the service worker keeps the app itself available with no internet and updates it quietly
++if (phone) phone.ready();          // inside the Android app the pages always come from the server, so app and ERP fit together
++else registerSW({ immediate: true });   // the service worker keeps the app itself available with no internet and updates it quietly
+ 
+ // networkMode "offlineFirst": cached data is shown immediately and requests fail quietly when there is no connection.
+ // Saving with no connection fails at once and says so: by default it would wait, and then be sent later without anybody pressing a button.
+diff --git a/apps/web/src/offline/receipt.ts b/apps/web/src/offline/receipt.ts
+index 37c3944..3e911cd 100644
+--- a/apps/web/src/offline/receipt.ts
++++ b/apps/web/src/offline/receipt.ts
+@@ -1,5 +1,6 @@
+ import { payModeLabel, type Paper } from '@ajay/shared';
+ import { formatINR } from '@/lib/format';
++import { phone } from '@/lib/phone';
+ 
+ export interface ReceiptData {
+   branchName: string; branchAddress?: string; provisionalNo: string; at: Date;
+@@ -16,15 +17,23 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;
+ const row = (k: string, v: number) => `<tr><td>${k}</td><td class="r">${formatINR(v)}</td></tr>`;
+ const g = (mg: number) => `${(mg / 1000).toFixed(3)} g`;
+ 
++/** Prints a small page in a window of its own, or through the phone inside the Android app. */
++function printPage(name: string, height: number, html: string) {
++  if (phone) { phone.print(html, name); return; }
++  const w = window.open('', '_blank', `width=420,height=${height}`);
++  if (!w) return;
++  w.document.write(html);
++  w.document.close(); w.focus(); setTimeout(() => w.print(), 250);
++}
++
+ /**
+  * Receipt printed while offline. It is NOT a tax invoice: the official invoice number is issued when the bill reaches the server.
+  * Like every customer paper it shows old metal only as an amount (and total fine weight if the branch allows) — never weights/rates/purity.
+  */
+ export function printProvisional(r: ReceiptData, paper: Paper = 'A5') {
+   const page = pageCss(paper);
+-  const t = r.totals, w = window.open('', '_blank', 'width=420,height=720');
+-  if (!w) return;
+-  w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(r.provisionalNo)}</title>
++  const t = r.totals;
++  printPage(r.provisionalNo, 720, `<!doctype html><meta charset="utf-8"><title>${esc(r.provisionalNo)}</title>
+ <style>body{font:13px system-ui,sans-serif;max-width:300px;margin:12px auto;color:#000}h1{font-size:16px;margin:0}.c{text-align:center}.r{text-align:right}
+ table{width:100%;border-collapse:collapse}td{padding:2px 0;vertical-align:top}hr{border:0;border-top:1px dashed #000;margin:8px 0}.big{font-size:16px;font-weight:700}.box{border:1px solid #000;padding:4px;margin:8px 0;font-weight:700}${page}</style>
+ <div class="c"><h1>${esc(r.branchName)}</h1>${r.branchAddress ? `<div>${esc(r.branchAddress)}</div>` : ''}
+@@ -39,16 +48,13 @@ ${t.dairy ? row('Dairy savings', -t.dairy) : ''}${t.gold ? row('Gold entitlement
+ <tr class="big"><td>Net payable</td><td class="r">${formatINR(t.finalPayable)}</td></tr></table><hr>
+ <table>${r.advancePaise ? row('Advance used', r.advancePaise) : ''}${r.payments.map(p => row(payModeLabel(p.mode), p.amountPaise)).join('')}${r.duePaise ? row('Balance due', r.duePaise) : ''}</table><hr>
+ <div class="c">Your official ${r.gst ? 'tax invoice' : 'bill'} number is issued when this bill is synced. Please keep this receipt.</div>`);
+-  w.document.close(); w.focus(); setTimeout(() => w.print(), 250);
+ }
+ 
+ export interface DairySlip { branchName: string; branchAddress?: string; provisionalNo: string; at: Date; customer: { name: string; mobile: string }; schemeNo: string; instalments: number; paidMonths: number; durationMonths: number; mode: string; amountPaise: number }
+ /** Slip for a dairy instalment taken without internet. The official receipt is issued when it reaches the server. */
+ export function printDairySlip(r: DairySlip, paper: Paper = 'A5') {
+-  const w = window.open('', '_blank', 'width=420,height=640');
+-  if (!w) return;
+   const line = (k: string, v: string) => `<tr><td>${k}</td><td class="r">${esc(v)}</td></tr>`;
+-  w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(r.provisionalNo)}</title>
++  printPage(r.provisionalNo, 640, `<!doctype html><meta charset="utf-8"><title>${esc(r.provisionalNo)}</title>
+ <style>body{font:13px system-ui,sans-serif;max-width:300px;margin:12px auto;color:#000}h1{font-size:16px;margin:0}.c{text-align:center}.r{text-align:right}table{width:100%;border-collapse:collapse}td{padding:2px 0;vertical-align:top}hr{border:0;border-top:1px dashed #000;margin:8px 0}.box{border:1px solid #000;padding:4px;margin:8px 0;font-weight:700}${pageCss(paper)}</style>
+ <div class="c"><h1>${esc(r.branchName)}</h1>${r.branchAddress ? `<div>${esc(r.branchAddress)}</div>` : ''}<div class="box">DAIRY INSTALMENT: PROVISIONAL SLIP</div>
+ <div>No: <b>${esc(r.provisionalNo)}</b></div><div>${r.at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div></div><hr>
+@@ -56,5 +62,4 @@ export function printDairySlip(r: DairySlip, paper: Paper = 'A5') {
+ <table>${line('Scheme', r.schemeNo)}${line('Instalments paid now', String(r.instalments))}${line('Paid so far', `${r.paidMonths} of ${r.durationMonths}`)}${line('Paid by', payModeLabel(r.mode))}
+ <tr><td><b>Amount received</b></td><td class="r"><b>${formatINR(r.amountPaise)}</b></td></tr></table><hr>
+ <div class="c">The official receipt number is given when this slip reaches the server. Please keep this slip.</div>`);
+-  w.document.close(); w.focus(); setTimeout(() => w.print(), 250);
+ }
+diff --git a/apps/web/src/offline/sync.ts b/apps/web/src/offline/sync.ts
+index 4b03cb7..7f98bc1 100644
+--- a/apps/web/src/offline/sync.ts
++++ b/apps/web/src/offline/sync.ts
+@@ -1,6 +1,7 @@
+ import { LEGACY_TAXMODE_ERROR } from '@ajay/shared';
+ import { ApiError, api } from '@/lib/api';
+ import { useAuth } from '@/lib/auth';
++import { phone } from '@/lib/phone';
+ import { DATA_STORES, OutboxOp, deviceId, deleteOp, kvGet, kvSet, newId, nextProvisionalNo, outbox, putMany, putOp } from './db';
+ import { useSync } from './store';
+ 
+@@ -76,7 +77,7 @@ export async function syncNow() {
+   try {
+     const r = await pushOutbox();
+     if (r === 'done') await refreshHeld();
+-    if (r !== 'offline') await pullAll(useAuth.getState().activeBranchId);
++    if (r !== 'offline' && !phone) await pullAll(useAuth.getState().activeBranchId);
+     useSync.getState().set({ lastSyncAt: Date.now() });
+   } catch (e) { if (!isNetworkError(e)) useSync.getState().set({ error: e instanceof ApiError ? e.message : 'Sync failed' }); }
+   finally {
+diff --git a/docs/SYNC_PROTOCOL.md b/docs/SYNC_PROTOCOL.md
+index a38dbc7..3c902b3 100644
+--- a/docs/SYNC_PROTOCOL.md
++++ b/docs/SYNC_PROTOCOL.md
+@@ -67,7 +67,7 @@ Status pill: Online · Offline · Syncing n · Review n · Failed n (retry butto
+ 
+ ## The Android phone app
+ The Android app (repo `ajay-jewellers-android-app`, version 3.7 and later) is a second client of this protocol, next to the web till.
+-- **Pull**: `products`, `categories`, `customers`, and the branch's own `rates` and `stock` (`branchId`), every minute while it is open. It does not pull `dairy`.
++- **Pull**: `products`, `categories`, `customers`, `dairy` (3.11), and the branch's own `rates` and `stock` (`branchId`), every minute while it is open.
+ - **Selling with a connection**: `POST /pos/invoices` with a `clientUuid`, then `/finalize`, so stock is checked. If the answer is lost at any point, the same bill is pushed later as a `SALE` with the **same `clientUuid`**; `createDraft` then finds the existing invoice, so it is never recorded twice.
+ - **Pricing without a connection**: `erp/Pricing.java` in the app is a copy of `packages/shared/src/pricing.ts`. **Change both together**, or bills made offline end up in *Needs review*.
+ - **Items that are not in the system**: typed on the Sell screen and sent as `newItem`, with and without a connection. `erp/NewItem.java` follows `packages/shared/src/new-item.ts`; change both together.
+@@ -82,4 +82,14 @@ The Android app (repo `ajay-jewellers-android-app`, version 3.7 and later) is a
+ - **Rate reminder**: from `at` of each selling rate in `/sync/pull/rates`, the same rule as `ratesNotSetToday`. It never blocks a bill. `POST /rates/same-today` (admin) and `POST /rates/branch/:id/same-today` (owner) confirm the old rate.
+ - **Held bills**: the phone sends a bill that is in *Needs review* again with every sync. The server only answers how it stands, and `APPLIED` or `RESOLVED` clears it from the phone.
+ - **Vendor of an item** (3.8, owner and admin): `supplierId` of a product, optional. The list comes from `GET /suppliers`, a new one is added with `POST /suppliers`. `GET /products/:id` gives the vendor's name to owners and the admin only. `supplierId` is sent only when it was chosen or changed.
+-- **Not in the app**: dairy, advance, gold entitlement, metal account and loyalty points used on a bill, a rate or making charge typed for one bill, supplier accounts, purchases, transfers and the source of items typed on a bill. Loans are not in the app either. Use the web app for those.
++- **Dairy savings** (3.11): `POST /dairy/schemes/:id/payments` with a `requestId`; without a clear answer the same id is pushed later as the `clientUuid` of a `DAIRY_PAYMENT`. Savings used on a bill are sent as `dairy` on the draft or the offline `SALE`, with `confirmForfeitBonus` when the customer agreed to lose the bonus; until the bill is settled the phone keeps that amount reserved. `erp/Dairy.java` follows `apps/api/src/engines/dairy.engine.ts`; change both together. New schemes need a connection (`POST /dairy/schemes`).
++- **Only on the pages under Advanced** (below): conversion of dairy savings to gold and corrections of a dairy balance, advance, gold entitlement, metal account and loyalty points used on a bill, a rate or making charge typed for one bill, loans, supplier accounts, purchases, transfers, karigars, day book, reports, the source of items typed on a bill, and everything of the admin.
++
++### Pages of the ERP inside the app (3.13)
++The app's menu **Advanced** opens the web panel's own pages in a window inside the app, so every feature is there with one set of rules. They need a connection.
++- **Recognised by** `window.AjayApp` (`lib/phone.ts`), which only the app provides. The other side is `ErpPageActivity.java` in the app's repo; change both together. `/in-app.json` tells the app that this ERP is new enough; an older one answers with its start page.
++- **Sign-in**: the page gets the app's user, branch and access token, and asks the app for a new token when one is refused. The refresh code never leaves the app: used twice, it would end the session. Nothing of it is stored in the page.
++- **No second offline copy**: the page has no service worker and downloads no catalogue. Its outbox still works for a bill that is cut off while it is being finished and for `useSaveOnce`; the app is told how many entries are open and does not let anybody sign out before they are settled.
++- **Files and prints** go to the phone: PDFs are opened, reports and *Send* open the share list, tags use Android's print screen.
++- **Look**: `app/PhoneFrame.tsx` leaves out the header and the menu. The rules under `.in-app` in `index.css` turn tables with more than three columns into cards (`lib/phoneTables.ts` reads the headings) and windows into sheets. A new page needs nothing extra if it uses the usual `<table>` with a `<thead>` and `Modal`.
++- **A new page in the menu** (`lib/nav.ts`) also goes into the app's `erp/ErpScreens.java`.
+diff --git a/docs/USER_GUIDE.md b/docs/USER_GUIDE.md
+index 8485bfb..15952bc 100644
+--- a/docs/USER_GUIDE.md
++++ b/docs/USER_GUIDE.md
+@@ -74,6 +74,9 @@ When the customer pays, enter the amount and press **Save payment**. A box opens
+ - **Staff**: add people, set the role (Admin / Owner / Sales staff) and branches, reset a password, stop someone signing in.
+ - **Audit trail**: who changed what and when — it cannot be edited.
+ 
++## The whole system on the phone
++In the phone app, open the menu and tap **Advanced**. The four groups (Sell and customers, Stock, Money and reports, Admin and settings) hold the same screens as this web panel, and everybody sees only what his role allows. You are signed in already, in the branch chosen in the app. These screens need internet. Selling, items, bills and dairy savings have their own screens in the app, which also work without it.
++
+ ## Customers browsing (public catalog)
+ Share `https://<your site>/catalog`. Customers see pieces, karat, weight and which shop has them, and can message the shop on WhatsApp. No prices are shown.
+ 

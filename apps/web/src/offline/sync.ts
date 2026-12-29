@@ -1,6 +1,7 @@
 import { LEGACY_TAXMODE_ERROR } from '@ajay/shared';
 import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { phone } from '@/lib/phone';
 import { DATA_STORES, OutboxOp, deviceId, deleteOp, kvGet, kvSet, newId, nextProvisionalNo, outbox, putMany, putOp } from './db';
 import { useSync } from './store';
 
@@ -76,7 +77,7 @@ export async function syncNow() {
   try {
     const r = await pushOutbox();
     if (r === 'done') await refreshHeld();
-    if (r !== 'offline') await pullAll(useAuth.getState().activeBranchId);
+    if (r !== 'offline' && !phone) await pullAll(useAuth.getState().activeBranchId);
     useSync.getState().set({ lastSyncAt: Date.now() });
   } catch (e) { if (!isNetworkError(e)) useSync.getState().set({ error: e instanceof ApiError ? e.message : 'Sync failed' }); }
   finally {

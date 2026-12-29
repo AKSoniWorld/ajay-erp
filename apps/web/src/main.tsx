@@ -5,9 +5,11 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './app/App';
+import { phone } from './lib/phone';
 import './index.css';
 
-registerSW({ immediate: true });   // the service worker keeps the app itself available with no internet and updates it quietly
+if (phone) phone.ready();          // inside the Android app the pages always come from the server, so app and ERP fit together
+else registerSW({ immediate: true });   // the service worker keeps the app itself available with no internet and updates it quietly
 
 // networkMode "offlineFirst": cached data is shown immediately and requests fail quietly when there is no connection.
 // Saving with no connection fails at once and says so: by default it would wait, and then be sent later without anybody pressing a button.

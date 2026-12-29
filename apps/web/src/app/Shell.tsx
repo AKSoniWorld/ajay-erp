@@ -8,6 +8,8 @@ import { RateStrip } from '@/features/rates/RateStrip';
 import { useAuth } from '@/lib/auth';
 import { useActiveBranch, useBranches } from '@/lib/hooks';
 import { NAV, canSee, visibleNav } from '@/lib/nav';
+import { phone } from '@/lib/phone';
+import { PhoneFrame } from './PhoneFrame';
 
 const linkCls = ({ isActive }: { isActive: boolean }) =>
   `flex items-center gap-3 rounded px-3 py-2 text-sm ${isActive ? 'bg-gold-wash font-medium text-gold-deep' : 'hover:bg-gold-wash'}`;
@@ -20,7 +22,9 @@ export function Shell() {
   const counter = loc.pathname.startsWith('/pos');                        // the till is dark, everything else is bright
   const groups = visibleNav(user.role);
   const here = NAV.flatMap(g => g.items).filter(i => i.to !== '/').find(i => loc.pathname.startsWith(i.to));
-  const allowed = !here || canSee(here, user.role);
+  const allowed = !here || here.to === '/sync' || canSee(here, user.role);   // /sync: everybody sees what waits on this device; the owner's part of the page checks the role itself
+  const page = allowed ? <Outlet /> : <div className="p-6"><h1 className="font-display text-2xl">Not available</h1><p className="mt-2 text-sm text-muted">Your role does not have access to this screen.</p></div>;
+  if (phone) return <PhoneFrame>{page}</PhoneFrame>;
 
   return (
     <div className={`${counter ? 'counter' : ''} flex h-full flex-col bg-canvas text-ink`}>
@@ -53,7 +57,7 @@ export function Shell() {
           </nav>
           <main className="min-h-0 flex-1 overflow-y-auto">
             {user?.role === 'ADMIN' && <BackupBanner />}
-            {allowed ? <Outlet /> : <div className="p-6"><h1 className="font-display text-2xl">Not available</h1><p className="mt-2 text-sm text-muted">Your role does not have access to this screen.</p></div>}
+            {page}
           </main>
         </div>
       </div>

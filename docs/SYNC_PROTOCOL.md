@@ -67,7 +67,7 @@ Status pill: Online · Offline · Syncing n · Review n · Failed n (retry butto
 
 ## The Android phone app
 The Android app (repo `ajay-jewellers-android-app`, version 3.7 and later) is a second client of this protocol, next to the web till.
-- **Pull**: `products`, `categories`, `customers`, and the branch's own `rates` and `stock` (`branchId`), every minute while it is open. It does not pull `dairy`.
+- **Pull**: `products`, `categories`, `customers`, `dairy` (3.11), and the branch's own `rates` and `stock` (`branchId`), every minute while it is open.
 - **Selling with a connection**: `POST /pos/invoices` with a `clientUuid`, then `/finalize`, so stock is checked. If the answer is lost at any point, the same bill is pushed later as a `SALE` with the **same `clientUuid`**; `createDraft` then finds the existing invoice, so it is never recorded twice.
 - **Pricing without a connection**: `erp/Pricing.java` in the app is a copy of `packages/shared/src/pricing.ts`. **Change both together**, or bills made offline end up in *Needs review*.
 - **Items that are not in the system**: typed on the Sell screen and sent as `newItem`, with and without a connection. `erp/NewItem.java` follows `packages/shared/src/new-item.ts`; change both together.
@@ -82,4 +82,14 @@ The Android app (repo `ajay-jewellers-android-app`, version 3.7 and later) is a 
 - **Rate reminder**: from `at` of each selling rate in `/sync/pull/rates`, the same rule as `ratesNotSetToday`. It never blocks a bill. `POST /rates/same-today` (admin) and `POST /rates/branch/:id/same-today` (owner) confirm the old rate.
 - **Held bills**: the phone sends a bill that is in *Needs review* again with every sync. The server only answers how it stands, and `APPLIED` or `RESOLVED` clears it from the phone.
 - **Vendor of an item** (3.8, owner and admin): `supplierId` of a product, optional. The list comes from `GET /suppliers`, a new one is added with `POST /suppliers`. `GET /products/:id` gives the vendor's name to owners and the admin only. `supplierId` is sent only when it was chosen or changed.
-- **Not in the app**: dairy, advance, gold entitlement, metal account and loyalty points used on a bill, a rate or making charge typed for one bill, supplier accounts, purchases, transfers and the source of items typed on a bill. Loans are not in the app either. Use the web app for those.
+- **Dairy savings** (3.11): `POST /dairy/schemes/:id/payments` with a `requestId`; without a clear answer the same id is pushed later as the `clientUuid` of a `DAIRY_PAYMENT`. Savings used on a bill are sent as `dairy` on the draft or the offline `SALE`, with `confirmForfeitBonus` when the customer agreed to lose the bonus; until the bill is settled the phone keeps that amount reserved. `erp/Dairy.java` follows `apps/api/src/engines/dairy.engine.ts`; change both together. New schemes need a connection (`POST /dairy/schemes`).
+- **Only on the pages under Advanced** (below): conversion of dairy savings to gold and corrections of a dairy balance, advance, gold entitlement, metal account and loyalty points used on a bill, a rate or making charge typed for one bill, loans, supplier accounts, purchases, transfers, karigars, day book, reports, the source of items typed on a bill, and everything of the admin.
+
+### Pages of the ERP inside the app (3.13)
+The app's menu **Advanced** opens the web panel's own pages in a window inside the app, so every feature is there with one set of rules. They need a connection.
+- **Recognised by** `window.AjayApp` (`lib/phone.ts`), which only the app provides. The other side is `ErpPageActivity.java` in the app's repo; change both together. `/in-app.json` tells the app that this ERP is new enough; an older one answers with its start page.
+- **Sign-in**: the page gets the app's user, branch and access token, and asks the app for a new token when one is refused. The refresh code never leaves the app: used twice, it would end the session. Nothing of it is stored in the page.
+- **No second offline copy**: the page has no service worker and downloads no catalogue. Its outbox still works for a bill that is cut off while it is being finished and for `useSaveOnce`; the app is told how many entries are open and does not let anybody sign out before they are settled.
+- **Files and prints** go to the phone: PDFs are opened, reports and *Send* open the share list, tags use Android's print screen.
+- **Look**: `app/PhoneFrame.tsx` leaves out the header and the menu. The rules under `.in-app` in `index.css` turn tables with more than three columns into cards (`lib/phoneTables.ts` reads the headings) and windows into sheets. A new page needs nothing extra if it uses the usual `<table>` with a `<thead>` and `Modal`.
+- **A new page in the menu** (`lib/nav.ts`) also goes into the app's `erp/ErpScreens.java`.

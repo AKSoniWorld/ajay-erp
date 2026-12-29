@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useActiveBranch } from '@/lib/hooks';
+import { phone } from '@/lib/phone';
 import { Button } from '@/components/ui/Button';
 import { inputCls } from '@/components/ui/Field';
 import { TagLabelData, b64ToBytes, printBytesOverUsb, printLabelsInBrowser } from './tagPrint';
@@ -41,11 +42,11 @@ export function TagDialog({ initial, onClose }: { initial: TagItem[]; onClose: (
               <label className="text-sm text-muted">Copies <input type="number" min={1} max={50} value={i.copies} onChange={e => setCopies(i.productId, Number(e.target.value))} className={`${inputCls} num ml-1 !w-16`} /></label>
             </li>))}
         </ul>
-        <fieldset className="mt-4 space-y-2 text-sm">
+        {!phone && <fieldset className="mt-4 space-y-2 text-sm">
           <legend className="mb-1 font-medium">How to print</legend>
           <label className="flex gap-2"><input type="radio" checked={method === 'browser'} onChange={() => setMethod('browser')} /> <span><b>Browser print</b> — works with any label printer that has a driver installed</span></label>
           <label className={`flex gap-2 ${hasUsb ? '' : 'opacity-50'}`}><input type="radio" disabled={!hasUsb} checked={method === 'usb'} onChange={() => setMethod('usb')} /> <span><b>Direct USB</b> — sends the printer’s own language (Chrome/Edge). {hasUsb ? '' : 'Not available in this browser.'}</span></label>
-        </fieldset>
+        </fieldset>}
         {(print.error || msg) && <p className={`mt-3 text-sm ${print.error ? 'text-danger' : 'text-ok'}`} role="status">{print.error ? (print.error as Error).message : msg}</p>}
         <div className="mt-6 flex flex-wrap justify-between gap-2">
           <Button onClick={() => print.mutate(true)} disabled={!branch} busy={print.isPending}>Print a test tag</Button>

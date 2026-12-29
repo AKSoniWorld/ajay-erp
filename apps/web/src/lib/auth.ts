@@ -1,8 +1,11 @@
 import type { AuthUser } from '@ajay/shared';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { phone, phoneSession } from './phone';
 
 const AUTH_KEY = 'ajay-auth';
+/** Inside the Android app its sign-in is used. The refresh code stays with the app; the word only says that there is one. */
+const lent = phone ? phoneSession() : null;
 
 interface AuthState {
   user: AuthUser | null;
@@ -16,13 +19,13 @@ interface AuthState {
 }
 
 export const useAuth = create<AuthState>()(persist((set, get) => ({
-  user: null, accessToken: null, refreshToken: null, activeBranchId: null,
+  user: lent?.user ?? null, accessToken: lent?.accessToken ?? null, refreshToken: lent ? 'in the app' : null, activeBranchId: lent?.branchId ?? null,
   setSession: (t, user) => set({ ...t, user,
     activeBranchId: get().activeBranchId && user.branchIds.includes(get().activeBranchId!) ? get().activeBranchId : (user.branchIds[0] ?? null) }),
   setTokens: t => set(t),
   setBranch: id => set({ activeBranchId: id }),
-  logout: () => set({ user: null, accessToken: null, refreshToken: null }),
-}), { name: AUTH_KEY, partialize: s => ({ user: s.user, refreshToken: s.refreshToken, activeBranchId: s.activeBranchId }) }));
+  logout: () => { set({ user: null, accessToken: null, refreshToken: null }); phone?.signedOut(); },
+}), { name: AUTH_KEY, partialize: (s): Partial<AuthState> => (phone ? {} : { user: s.user, refreshToken: s.refreshToken, activeBranchId: s.activeBranchId }) }));
 
 /** What the browser has stored now. Another tab may have renewed the sign-in since this tab read it. */
 export function storedAuth(): { user: AuthUser | null; refreshToken: string | null; activeBranchId: string | null } | null {

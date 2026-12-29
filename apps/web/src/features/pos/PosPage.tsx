@@ -14,6 +14,7 @@ import { applyLocalSale, loadPricing, localReady, localSchemes, rateMap } from '
 import { ReceiptData, printProvisional } from '@/offline/receipt';
 import { uploadPhoto } from '@/lib/photo';
 import { newId } from '@/offline/db';
+import { phone } from '@/lib/phone';
 import { useSync } from '@/offline/store';
 import { FINISH_TIMEOUT_MS, cutOffSales, enqueue, holdSale, nextProvisionalNo, releaseSale } from '@/offline/sync';
 import { AdvancePanel, DairyPanel, SchemeLite } from './AccountPanels';
@@ -266,7 +267,7 @@ export function PosPage() {
       {local && (
         <div className="border-b border-warn bg-gold-wash px-4 py-2 text-sm text-warn" role="status">
           {ready.data === false
-            ? 'This device has not downloaded the catalog yet. Connect to the internet once to use it offline.'
+            ? phone ? 'No internet. Go back and use Sell: it works without internet too.' : 'This device has not downloaded the catalog yet. Connect to the internet once to use it offline.'
             : 'Working offline — bills are saved on this device and sent when the internet is back.'}
           {forceLocal && online && <button className="ml-3 underline" onClick={() => setForceLocal(false)}>Try online again</button>}
         </div>)}
@@ -291,7 +292,7 @@ export function PosPage() {
             {cart.length === 0 ? (
               <div className="rounded-lg border border-dashed border-line p-8 text-center text-muted">
                 <p className="font-display text-xl text-ink">Start the bill</p>
-                <p className="mt-1 text-sm">Scan the QR on a tag or search for an item on the left.</p>
+                <p className="mt-1 text-sm">Scan the QR on a tag or search for an item{phone ? '' : ' on the left'}.</p>
               </div>
             ) : (
               <table className="w-full text-sm">

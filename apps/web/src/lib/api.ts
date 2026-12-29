@@ -1,4 +1,5 @@
 import { storedAuth, useAuth } from './auth';
+import { phone, renewFromPhone } from './phone';
 
 const BASE = '/api/v1';
 
@@ -16,6 +17,11 @@ const oneTab = <T>(work: () => Promise<T>): Promise<T> => (navigator.locks ? nav
 /** One refresh at a time, shared by every request that hits a 401. */
 export function refreshSession() {
   refreshing ??= oneTab(async () => {
+    if (phone) {
+      const r = await renewFromPhone(useAuth.getState().accessToken);
+      if (r.state === 'ok') useAuth.setState({ accessToken: r.accessToken });
+      return r.state;
+    }
     const mine = useAuth.getState(), saved = storedAuth();
     let code = saved?.user?.id === mine.user?.id && saved?.refreshToken ? saved.refreshToken : mine.refreshToken;
     for (let again = true; ; again = false) {

@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { phone } from '@/lib/phone';
 
 export interface TagLabelData { shortName: string; sku: string; grade: string; gross: string; net: string; branchName: string; qr: string }
 export type TagSize = '40x25' | '50x25';
@@ -21,6 +22,7 @@ export async function printLabelsInBrowser(items: { label: TagLabelData; copies:
     .tag{width:${w}mm;height:25mm;padding:1.3mm;display:flex;gap:1mm;page-break-after:always;overflow:hidden}
     .txt{flex:1;min-width:0;display:flex;flex-direction:column;font-size:6.5pt;line-height:1.2}.n{font-size:8pt}.c{font-size:5.6pt;line-height:1.4}.br{margin-top:auto;font-size:5.5pt}
     .txt span,.n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qr{width:16mm;height:16mm;align-self:center}.qr svg{width:100%;height:100%}</style>${tags.join('')}`;
+  if (phone) return phone.print(html, 'Tags');               // the window inside the app cannot print by itself
   const f = document.createElement('iframe');
   Object.assign(f.style, { position: 'fixed', width: '0', height: '0', border: '0' });
   document.body.appendChild(f);

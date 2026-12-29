@@ -74,6 +74,9 @@ When the customer pays, enter the amount and press **Save payment**. A box opens
 - **Staff**: add people, set the role (Admin / Owner / Sales staff) and branches, reset a password, stop someone signing in.
 - **Audit trail**: who changed what and when — it cannot be edited.
 
+## The whole system on the phone
+In the phone app, open the menu and tap **Advanced**. The four groups (Sell and customers, Stock, Money and reports, Admin and settings) hold the same screens as this web panel, and everybody sees only what his role allows. You are signed in already, in the branch chosen in the app. These screens need internet. Selling, items, bills and dairy savings have their own screens in the app, which also work without it.
+
 ## Customers browsing (public catalog)
 Share `https://<your site>/catalog`. Customers see pieces, karat, weight and which shop has them, and can message the shop on WhatsApp. No prices are shown.
 

@@ -21,3 +21,64 @@ body { @apply bg-canvas text-ink font-sans antialiased; font-variant-numeric: ta
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+
+/*
+ * Inside the Android app (html.in-app, see app/PhoneFrame.tsx). Everything here starts with .in-app, so the web panel does not change.
+ * On a phone: a wide table becomes a list of cards, a window becomes a sheet from below, and everything to press or fill is big enough for a thumb.
+ */
+.in-app main h1, .in-app kbd { display: none; }                          /* the app shows the title in its own bar; a phone has no F keys */
+@media (max-width: 767px) {
+  .in-app main > .p-6 { padding: 14px 14px 40px; }
+  .in-app main > .p-6 > a:first-child { display: none; }                 /* "← Customers": the app has its own way back */
+  .in-app main > .p-6 > :first-child, .in-app main > .p-6 > h1 + *, .in-app main > .p-6 > :first-child:has(> h1:only-child) + * { margin-top: 0; }
+
+  /* fields and buttons */
+  .in-app input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]), .in-app select, .in-app textarea { min-height: 44px; font-size: 16px; }
+  .in-app input[type=checkbox], .in-app input[type=radio] { width: 20px; height: 20px; flex: none; }
+  .in-app select { background: var(--paper); }
+  .in-app button.px-4 { min-height: 42px; }
+  .in-app button.px-4:not(.border, .bg-gold, .bg-danger, [role=tab]) { border: 1px solid var(--line); background: var(--paper); }   /* without a mouse a plain word does not look like a button */
+  .in-app main .max-w-xs { max-width: none; }
+  .in-app main .flex-wrap > select, .in-app main .flex-wrap > label:has(> select, > input[type=date]) { display: block; flex: 1 1 40%; min-width: 0; margin-top: 0; }   /* the choices above a list: two in a line */
+  .in-app main .flex-wrap > label > input[type=date], .in-app main .flex-wrap > label > select { display: block; width: 100% !important; margin: 4px 0 0; }
+  .in-app .justify-between, .in-app main .flex:has(> button.px-4 + button.px-4) { flex-wrap: wrap; }
+  .in-app main > .p-6 > p.mt-1 { margin-top: 10px; }
+  .in-app .grid > * { min-width: 0; }
+  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3, .sm\:grid-cols-4) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }      /* the tiles with the figures */
+  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3, .sm\:grid-cols-4) > .p-4 { padding: 12px; }
+  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3, .sm\:grid-cols-4) .text-2xl { font-size: 17px; line-height: 24px; }
+  .in-app main .grid:is(.lg\:grid-cols-4, .sm\:grid-cols-3) > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .in-app main .grid .num:not(td), .in-app main p.num { white-space: normal; text-align: left; }
+
+  /* tabs */
+  .in-app [role=tablist] { flex-wrap: wrap; gap: 8px; border: 0; }
+  .in-app [role=tab] { flex: none; white-space: nowrap; padding: 9px 16px; border: 1px solid var(--line); border-radius: 99px; background: var(--paper); }
+  .in-app [role=tab][aria-selected=true] { border-color: var(--gold); background: var(--gold-wash); }
+
+  /* windows */
+  .in-app [role=dialog].p-4 { align-items: flex-end; margin: 0 !important; padding: 0; }
+  .in-app [role=dialog].p-4 > .bg-paper { max-width: none; max-height: 94vh; border-width: 1px 0 0; border-radius: 16px 16px 0 0; padding: 18px 16px 24px; }
+  .in-app .justify-between:has(> [aria-label=Close]) { flex-wrap: nowrap; }
+  .in-app [aria-label=Close] { min-width: 42px; min-height: 42px; font-size: 18px; }
+
+  /* the till: one page instead of three parts that each scroll */
+  .in-app main > .h-full { height: auto; }
+  .in-app main .grid.min-h-0 { display: block; }
+  .in-app main .grid.min-h-0 > section { overflow: visible; }
+
+  /* tables */
+  .in-app .cards, .in-app .cards tbody, .in-app .cards tfoot { display: block; }
+  .in-app .cards thead { display: none; }
+  .in-app .cards tr { display: block; padding: 12px 14px; }
+  .in-app .cards td { display: flow-root; padding: 3px 0; text-align: right; }
+  .in-app .cards td::before { content: attr(data-label); float: left; max-width: 48%; padding-right: 12px; color: var(--muted); font-weight: 400; text-align: left; white-space: normal; }
+  .in-app .cards td[data-title] { padding-top: 0; font-size: 16px; font-weight: 600; text-align: left; }                                   /* the first column is the title of the card */
+  .in-app .cards td[data-title] .text-xs { font-weight: 400; }
+  .in-app .cards td[data-title]::before, .in-app .cards td[data-tick]::before, .in-app .cards td[data-wide]::before { content: none; }
+  .in-app .cards td[data-tick] { float: right; padding: 4px 0 4px 16px; }
+  .in-app .cards td[data-wide] { text-align: left; }
+  .in-app .cards td:empty { display: none; }
+  .in-app .cards.plain tr { display: flex; flex-wrap: wrap; gap: 2px 14px; }                                  /* a table without headings */
+  .in-app .cards.plain td { padding: 2px 0; text-align: left; }
+  .in-app .cards.plain td::before { content: none; }
+}

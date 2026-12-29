@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth';
 import { addDaysIST, fyRangeIST, lastMonthIST, monthStartIST, todayIST } from '@/lib/format';
 import { downloadFile } from '@/lib/files';
 import { useBranches } from '@/lib/hooks';
+import { phone } from '@/lib/phone';
 import { Button } from '@/components/ui/Button';
 import { inputCls } from '@/components/ui/Field';
 import { CustomerPicker } from '@/features/pos/CustomerPicker';
@@ -62,9 +63,10 @@ export function ReportsPage() {
   return (
     <div className="mx-auto max-w-6xl p-6">
       <h1 className="font-display text-2xl">Reports</h1>
+      {phone ? <select aria-label="Report" className={`${inputCls} mt-4 font-medium`} value={key} onChange={e => setKey(e.target.value)}>{defs.map(d => <option key={d.key} value={d.key}>{d.label}</option>)}</select> : (
       <div role="tablist" className="mt-4 flex flex-wrap gap-1 border-b border-line">
         {defs.map(d => <button key={d.key} role="tab" aria-selected={key === d.key} onClick={() => setKey(d.key)} className={`px-3 py-2 text-sm ${key === d.key ? 'border-b-2 border-gold font-medium text-gold-deep' : 'text-muted hover:text-ink'}`}>{d.label}</button>)}
-      </div>
+      </div>)}
 
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="text-sm text-muted">From<input type="date" className={`${inputCls} mt-1`} value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
