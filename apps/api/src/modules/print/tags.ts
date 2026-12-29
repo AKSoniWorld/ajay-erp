@@ -27,7 +27,8 @@ export function escposTag(l: TagLabel, size: TagSize, copies = 1): Buffer {
   for (let c = 0; c < copies; c++) {
     out.push(b(ESC, 0x40), b(ESC, 0x61, 1));                                       // init, centre
     out.push(b(ESC, 0x45, 1), line(fit(l.shortName, maxChars)), b(ESC, 0x45, 0));   // bold name
-    out.push(line(fit(`${l.sku}  ${l.grade}`, maxChars)), line(fit(`G ${l.gross}  N ${l.net}`, maxChars)));
+    const both = `${l.sku}  ${l.grade}`;                                             // SIL-LAD-PAY-0001 says silver already: "92.5%" is enough then
+    out.push(line(fit(both.length > maxChars ? `${l.sku}  ${l.grade.replace(/^Silver /, '')}` : both, maxChars)), line(fit(`G ${l.gross}  N ${l.net}`, maxChars)));
     out.push(b(GS, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00),                 // QR model 2
       b(GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, 4),                                  // module size 4 (sequential layout is height-limited)
       b(GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31),                               // error correction M

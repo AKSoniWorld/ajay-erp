@@ -1,3 +1,4 @@
+import { StandardMaking, withMaking } from './catalogue';
 import { NewItem, productOfNewItem } from './new-item';
 
 /**
@@ -186,11 +187,12 @@ export function staffDiscountProblem(limit: StaffDiscountLimit | null | undefine
 
 export interface QuoteProduct {
   _id: string; name: string; sku: string; hsn?: string; metal: 'GOLD' | 'SILVER' | 'DIAMOND'; karat?: number; purityPct: number;
-  grossMg: number; netMg: number; makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT'; makingValue: number; stoneValuePaise?: number; active?: boolean;
+  grossMg: number; netMg: number; makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT'; makingValue: number; customMaking?: boolean; stoneValuePaise?: number; active?: boolean;
 }
 /** The same quote the server's POS builds (lines, totals, priced old metal) — used while offline. Throws the server's messages. */
 export function buildQuote(a: {
   products: Record<string, QuoteProduct>; saleRates: RateMap; exchangeRates: RateMap;
+  /** of the branch that makes the bill */ standardMaking?: StandardMaking | null;
   // lines: { productId: string; qty?: number }[]; exchanges?: ExchangeInput[];
   lines: {
   productId: string;
@@ -206,7 +208,7 @@ export function buildQuote(a: {
   if (new Set(ids).size !== ids.length) throw new Error('Duplicate product lines; increase qty instead');
   const ownMaking: Paise[] = [];                                    // the making charge of each item's own setting
   const lines = a.lines.map(it => {
-    const p = it.newItem ? productOfNewItem(it.productId, it.newItem, it) : a.products[it.productId];
+    const p = it.newItem ? productOfNewItem(it.productId, it.newItem, it) : a.products[it.productId] && withMaking(a.products[it.productId], a.standardMaking);
     if (!p || p.active === false) throw new Error(`Product ${it.productId} is unavailable`);
     const key = p.metal === 'GOLD' ? (p.karat ? `GOLD_${p.karat}K` : undefined) : p.metal === 'SILVER' ? 'SILVER' : undefined;
     if (p.metal === 'GOLD' && !key) throw new Error(`${p.sku} has no karat set`);

@@ -13,13 +13,13 @@ export const PLAIN = 7_500_000, WITH_GST = 7_725_000, TYPED = 7_622_000;
 export async function billing() {
   Object.assign(process.env, { NODE_ENV: 'test', MONGO_URI: 'mongodb://unused/test', JWT_ACCESS_SECRET: 'test-secret-test-secret' });     // read when the config is first imported
   const { SyncService } = await import('../../src/modules/sync/sync.service'), { PosService } = await import('../../src/modules/pos/pos.service'), { RatesService } = await import('../../src/modules/rates/rates.service');
-  const ops = new Fake(), invoices = new Fake(), counters = new Fake(), create = invoices.create.bind(invoices), stock = { qty: 5 }, setup: { staffDiscount?: any; chain: any } = { chain: { ...chain } };      // what a test may change
+  const ops = new Fake(), invoices = new Fake(), counters = new Fake(), create = invoices.create.bind(invoices), stock = { qty: 5 }, setup: { staffDiscount?: any; standardMaking?: any; chain: any } = { chain: { ...chain } };      // what a test may change
   invoices.create = async (d: any) => create({ status: 'DRAFT', type: 'SALE', updatedAt: new Date(), ...d });          // what the schema adds
   const rateRows: any[] = [{ _id: new Types.ObjectId(), metal: 'GOLD', karat: 22, kind: 'SALE', ratePerGramPaise: 700_000, at: new Date('2026-01-01') }];
   const rateModel: any = { findOne: (f: any) => {
     const rows = rateRows.filter(r => r.metal === f.metal && r.kind === f.kind && r.karat === f.karat && !f.branchId && (!f.at || r.at <= f.at.$lte)).sort((a, b) => +b.at - +a.at);
     return { sort: () => ({ session: () => ({ lean: async () => rows[0] ?? null }) }) }; } };
-  const branches: any = { assertAllExist: async () => undefined, findOne: async (id: string) => ({ gstRegistered: id === REG, invoicePrefix: id === REG ? 'RNC1' : 'UNR1', staffDiscount: setup.staffDiscount }) };
+  const branches: any = { assertAllExist: async () => undefined, findOne: async (id: string) => ({ gstRegistered: id === REG, invoicePrefix: id === REG ? 'RNC1' : 'UNR1', staffDiscount: setup.staffDiscount, standardMaking: setup.standardMaking }) };
   const rates = new RatesService(rateModel, branches), ok = async () => undefined;
   const inventory = { move: async (m: any) => { if (stock.qty + m.qty < 0 && !m.allowNegative) throw new Error('Insufficient stock'); stock.qty += m.qty; return { stock }; } };
   const pos = new PosService(invoices as any, { find: () => ({ session: () => ({ lean: async () => [setup.chain] }) }) } as any, counters as any, fakeConn(invoices, counters) as any, rates,

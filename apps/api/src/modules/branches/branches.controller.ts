@@ -3,7 +3,7 @@ import { AuthUser } from '@ajay/shared';
 import { CurrentUser, Roles } from '../../common/decorators';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe';
 import { BranchesService } from './branches.service';
-import { CreateBranchDto, StaffDiscountDto, UpdateBranchDto, UpiDto } from './dto/branch.dto';
+import { CreateBranchDto, StaffDiscountDto, StandardMakingDto, UpdateBranchDto, UpiDto } from './dto/branch.dto';
 
 // Param is named :branchId so BranchScopeGuard enforces isolation automatically.
 @Controller('branches')
@@ -18,6 +18,10 @@ export class BranchesController {
   /** The same staff discount limit for every branch. An owner can still change the one of his own branch afterwards. */
   @Put('staff-discount') @Roles('ADMIN')
   staffDiscountEverywhere(@Body() dto: StaffDiscountDto, @CurrentUser() u: AuthUser) { return this.svc.setStaffDiscount(null, dto, u); }
+
+  /** The same standard making charge for every branch. An owner can still change the one of his own branch afterwards. */
+  @Put('standard-making') @Roles('ADMIN')
+  standardMakingEverywhere(@Body() dto: StandardMakingDto, @CurrentUser() u: AuthUser) { return this.svc.setStandardMaking(null, dto, u); }
 
   @Get(':branchId') one(@Param('branchId', ParseObjectIdPipe) id: string) { return this.svc.findOne(id); }
 
@@ -39,5 +43,12 @@ export class BranchesController {
   async staffDiscount(@Param('branchId', ParseObjectIdPipe) id: string, @Body() dto: StaffDiscountDto, @CurrentUser() u: AuthUser, @Req() req: any) {
     req.auditBefore = { staffDiscount: (await this.svc.findOne(id)).staffDiscount ?? null };
     return this.svc.setStaffDiscount(id, dto, u);
+  }
+
+  /** Admin for any branch, an owner for his own (BranchScopeGuard). */
+  @Put(':branchId/standard-making') @Roles('ADMIN', 'OWNER')
+  async standardMaking(@Param('branchId', ParseObjectIdPipe) id: string, @Body() dto: StandardMakingDto, @CurrentUser() u: AuthUser, @Req() req: any) {
+    req.auditBefore = { standardMaking: (await this.svc.findOne(id)).standardMaking ?? null };
+    return this.svc.setStandardMaking(id, dto, u);
   }
 }

@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
-import { AuthUser, Paper, fullPricePaise, hasPermission, manualRateTooFar, priceReturn, productOfNewItem, returnableItems, settlementProblem, staffDiscountProblem, suggestSettlement } from '@ajay/shared';
+import { AuthUser, Paper, fullPricePaise, hasPermission, manualRateTooFar, priceReturn, productOfNewItem, returnableItems, settlementProblem, staffDiscountProblem, suggestSettlement, withMaking } from '@ajay/shared';
 //import { CASH_LIMIT_PAISE } from '../../common/constants';
 import { canonicalJson } from '../../common/utils/canonical-json';
 import { photoForPdf } from '../../common/utils/images';
@@ -140,9 +140,10 @@ export class PosService implements OnModuleInit {
     //   };
     // });
 
+      const standard = extra.branchId && [...byId.values()].some(p => p.customMaking === false) ? (await this.branches.findOne(extra.branchId)).standardMaking : null;
       const ownMaking: number[] = [];                    // the making charge by each item's own setting, for the staff discount limit
       const lines = items.map(it => {
-      const p = byId.get(it.productId);
+      const found = byId.get(it.productId), p = found && withMaking<any>(found, standard);      // without a making charge of its own: the branch's standard one
       if (!p || !p.active) throw new BadRequestException(`Product ${it.productId} is unavailable`);
 
       if ((it.makingType === undefined) !== (it.makingValue === undefined)) {

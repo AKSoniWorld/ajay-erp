@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import * as QRCode from 'qrcode';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
-import { NewItem, productOfNewItem } from '@ajay/shared';
+import { codePrefix, Group, Metal, NewItem, productOfNewItem } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
 import { deletePhoto, detectImage, savePhoto } from '../../common/utils/images';
 import { saveOnce } from '../../common/utils/once';
@@ -30,6 +30,14 @@ export class ProductsService {
     private inventory: InventoryService, private huid: HuidService,
     @InjectModel(Supplier.name) private suppliers: Model<Supplier>,
   ) {}
+
+  /** SIL-LAD-PAY-0001 when it is known who the item is for, else the short form G-000001. A code is never changed later: it is on the tag. */
+  private async nextCode(metal: Metal, group: Group | undefined, categoryId: string, session?: ClientSession) {
+    if (!group) return this.nextSku(metal, session);
+    const p = codePrefix(metal, group, await this.categories.codeOf(categoryId, session));
+    const c = await this.counters.findOneAndUpdate({ _id: `sku:${p}` }, { $inc: { seq: 1 } }, { new: true, upsert: true, session });
+    return `${p}-${String(c.seq).padStart(4, '0')}`;
+  }
 
   private async nextSku(metal: keyof typeof PREFIX, session?: ClientSession) {
     const p = PREFIX[metal];
@@ -92,10 +100,11 @@ export class ProductsService {
       if (!karat) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
       purityPct ??= karat === 22 ? 91.6 : karat === 18 ? 75 : 100;   // 24K = 100%, 22K = 91.6%, 18K = 75%
     } else if (purityPct === undefined) throw new BadRequestException('purityPct is required for silver and diamond');
-    const sku = (dto.sku ?? (await this.nextSku(dto.metal, session))).toUpperCase();
+    const group = dto.group ?? (await this.categories.onlyGroup(dto.categoryId, dto.metal));
+    const sku = (dto.sku ?? (await this.nextCode(dto.metal, group, dto.categoryId, session))).toUpperCase();
     try {
       const [created] = await this.model.create([{
-        ...dto, purityPct, karat, sku, netMg, shortName: dto.shortName ?? dto.name.slice(0, 16),
+        ...dto, ...(group && { group }), purityPct, karat, sku, netMg, shortName: dto.shortName ?? dto.name.slice(0, 16),
         categoryId: new Types.ObjectId(dto.categoryId), subcategoryId: dto.subcategoryId ? new Types.ObjectId(dto.subcategoryId) : undefined,
         supplierId: dto.supplierId ? new Types.ObjectId(dto.supplierId) : undefined,
         qrPayload: QR_PREFIX + sku, createdBy: new Types.ObjectId(actorId),
@@ -111,6 +120,7 @@ export class ProductsService {
     // everything a vendor supplied counts for his quality, also what is sold or switched off
     const f: Record<string, unknown> = q.soldDirectly === 'true' ? { soldDirectly: true } : q.supplierId && !q.active ? {} : { active: q.active !== 'false' };
     if (q.metal) f.metal = q.metal;
+    if (q.group) f.group = q.group;
     if (q.categoryId) f.categoryId = new Types.ObjectId(q.categoryId);
     if (q.subcategoryId) f.subcategoryId = new Types.ObjectId(q.subcategoryId);
     if (q.supplierId) f.supplierId = new Types.ObjectId(q.supplierId);
@@ -149,6 +159,16 @@ export class ProductsService {
     }
     await this.assertVendor(rest.supplierId);
     return this.model.findByIdAndUpdate(id, { $set: rest }, { new: true });
+  }
+
+  // ---------------- items without a making charge ----------------
+  private readonly noMaking: Record<string, unknown> = { active: true, customMaking: { $ne: false }, makingValue: 0, metal: { $in: ['GOLD', 'SILVER'] } };
+  /** Gold and silver items with neither a making charge of their own nor the standard one. */
+  async withoutMaking() { return { products: await this.model.countDocuments(this.noMaking) }; }
+  async useStandardMaking() {
+    const { products } = await this.withoutMaking();
+    await this.model.updateMany(this.noMaking, { $set: { customMaking: false } });
+    return { products };
   }
 
   qrPng(p: Product) { return QRCode.toBuffer(p.qrPayload, { margin: 1, width: 300 }); }

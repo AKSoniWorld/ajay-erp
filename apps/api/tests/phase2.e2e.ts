@@ -56,6 +56,46 @@ describe('Phase 2 – catalog', () => {
     expect(tree.body.find((c: any) => c._id === cat).children).toHaveLength(1);
   });
 
+  it('offers one category in several places, with pictures, and the phone gets them with its sync', async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(20, 1)]), post = (path: string, body: any, who = admin) => http().post(`/api/v1${path}`).set(auth(who)).send(body);
+    const made = (await post('/categories', { name: 'Payal', places: ['SILVER-LADIES'], order: 4, code: 'pay' }).expect(201)).body, id = made._id; expect(made.code).toBe('PAY');
+    await post('/categories', { name: 'Wrong', places: ['TIN-LADIES'] }).expect(400); await post('/categories', { name: 'Paijeb', code: 'PAY' }).expect(409);
+    const again = (await post('/categories', { name: 'PAYAL', places: ['SILVER-BACHHA'] }).expect(201)).body;               // not a second one: offered there too
+    expect(again).toMatchObject({ _id: id, places: ['SILVER-LADIES', 'SILVER-BACHHA'] }); await post('/categories', { name: 'payal', places: ['SILVER-BACHHA'] }).expect(409);
+    const design = (await post('/subcategories', { name: 'Dulhan Payal', categoryId: id, places: ['SILVER-LADIES'] }).expect(201)).body._id;
+    await http().post(`/api/v1/categories/${id}/image?places=SILVER-LADIES`).set(auth(staff)).attach('file', png, 'a.png').expect(403);
+    await http().post(`/api/v1/categories/${id}/image?places=TIN`).set(auth(admin)).attach('file', png, 'a.png').expect(400);
+    const image = (await http().post(`/api/v1/categories/${id}/image?places=SILVER-LADIES,SILVER-BACHHA`).set(auth(admin)).attach('file', png, 'a.png').expect(200)).body.pictures['SILVER-BACHHA'];
+    await http().get(image).expect(200);
+    const items = (await http().get('/api/v1/sync/pull/categories').set(auth(staff)).expect(200)).body.items;
+    expect(items.find((c: any) => c._id === id)).toMatchObject({ pictures: { 'SILVER-LADIES': image, 'SILVER-BACHHA': image }, places: ['SILVER-LADIES', 'SILVER-BACHHA'], order: 4, code: 'PAY' });
+    // product codes, counted for each metal, group and category
+    const payal = (x: any = {}) => ({ name: 'Bridal Payal', categoryId: id, subcategoryId: design, metal: 'SILVER', purityPct: 92.5, grossMg: 45_500, group: 'LADIES', customMaking: false, ...x });
+    const a = (await post('/products', payal()).expect(201)).body, b = (await post('/products', payal()).expect(201)).body, c = (await post('/products', payal({ group: 'BACHHA', subcategoryId: undefined })).expect(201)).body;
+    expect([a.sku, b.sku, c.sku]).toEqual(['SIL-LAD-PAY-0001', 'SIL-LAD-PAY-0002', 'SIL-BAB-PAY-0001']); expect(a).toMatchObject({ qrPayload: 'AJ:SIL-LAD-PAY-0001', customMaking: false, makingValue: 0 });
+    await http().patch(`/api/v1/categories/${id}`).set(auth(admin)).send({ code: 'PYL' }).expect(409);                       // it is on the tags
+    // the standard making charge of the branch
+    const making = { SILVER: { makingType: 'PERCENT', makingValue: 1_000 } };
+    await http().put(`/api/v1/branches/${branchA}/standard-making`).set(auth(staff)).send(making).expect(403);
+    await http().put(`/api/v1/branches/${branchA}/standard-making`).set(auth(owner)).send({ SILVER: { makingType: 'PER_KILO', makingValue: 1 } }).expect(400);
+    expect((await http().put(`/api/v1/branches/${branchA}/standard-making`).set(auth(owner)).send(making).expect(200)).body.standardMaking).toMatchObject({ ...making, GOLD: null });
+    await http().put('/api/v1/branches/standard-making').set(auth(owner)).send(making).expect(403);
+    expect((await http().get('/api/v1/products/standard-making').set(auth(owner)).expect(200)).body.products).toBe(0);
+    // pictures and hiding
+    await http().delete(`/api/v1/categories/${id}/image?places=SILVER-LADIES`).set(auth(admin)).expect(200); await http().get(image).expect(200);
+    await http().delete(`/api/v1/categories/${id}/image`).set(auth(admin)).expect(200); await http().get(image).expect(404);
+    await http().patch(`/api/v1/categories/${id}`).set(auth(admin)).send({ active: false }).expect(409);                    // products are in it
+  });
+
+  it('turns "Ladies Ring" into Ring for ladies', async () => {
+    const post = (path: string, body?: any) => http().post(`/api/v1${path}`).set(auth(admin)).send(body);
+    const ring = (await post('/categories', { name: 'Ring' }).expect(201)).body._id, ladies = (await post('/subcategories', { name: 'Ladies Ring', categoryId: ring }).expect(201)).body._id;
+    const p = (await post('/products', { name: 'Old ring', categoryId: ring, subcategoryId: ladies, metal: 'GOLD', karat: 22, grossMg: 3_000, sku: 'OLD-RING-1' }).expect(201)).body;
+    expect((await http().get('/api/v1/categories/groups').set(auth(admin)).expect(200)).body).toMatchObject([{ name: 'Ladies Ring', category: 'Ring', group: 'LADIES', products: 1 }]);
+    await post('/categories/groups').expect(200); expect((await http().get('/api/v1/categories/groups').set(auth(admin)).expect(200)).body).toEqual([]);
+    const now = (await http().get(`/api/v1/products/${p._id}`).set(auth(admin)).expect(200)).body; expect(now).toMatchObject({ sku: 'OLD-RING-1', group: 'LADIES', categoryId: ring }); expect(now.subcategoryId).toBeUndefined();
+  });
+
   it('auto-generates unique SKUs; rejects duplicates and bad weights', async () => {
     const a = await http().post('/api/v1/products').set(auth(admin)).send(prod()).expect(201);
     const b = await http().post('/api/v1/products').set(auth(admin)).send(prod({ name: 'Another' })).expect(201);

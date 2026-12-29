@@ -1,7 +1,7 @@
 import { OmitType, PartialType } from '@nestjs/mapped-types';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
-import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, PAPERS, Paper, UPI_ID_REGEX } from '@ajay/shared';
+import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, MakingType, PAPERS, Paper, UPI_ID_REGEX } from '@ajay/shared';
 
 export class PrinterDto {
   @IsIn(['40x25', '50x25']) tagSize: '40x25' | '50x25';
@@ -34,6 +34,17 @@ export class UpdateBranchDto extends PartialType(OmitType(CreateBranchDto, ['cod
 export class StaffDiscountDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) maxPct?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(100_000_000_00) maxPaise?: number | null;
+}
+
+export class MakingDto {
+  @IsIn(['PER_GRAM', 'FLAT', 'PERCENT']) makingType: MakingType;
+  @IsInt() @Min(0) @Max(100_000_00) makingValue: number;            // paise, or hundredths of a percent
+}
+/** The making charge of all items without one of their own. null (or left out) = none for this metal. */
+export class StandardMakingDto {
+  @IsOptional() @ValidateNested() @Type(() => MakingDto) GOLD?: MakingDto | null;
+  @IsOptional() @ValidateNested() @Type(() => MakingDto) SILVER?: MakingDto | null;
+  @IsOptional() @ValidateNested() @Type(() => MakingDto) DIAMOND?: MakingDto | null;
 }
 
 /** The branch's UPI ID for the payment QR. null (or an empty text) removes it. */

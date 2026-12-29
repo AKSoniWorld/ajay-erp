@@ -5,6 +5,7 @@ export interface SearchItem {
   grossMg: number; netMg: number; qty: number;
   makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT';
   makingValue?: number;
+  customMaking?: boolean;
   huidRequired?: boolean;
   images?: string[];
 }

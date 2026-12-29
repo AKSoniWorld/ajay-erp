@@ -25,6 +25,10 @@ A line can also carry `huids`, `makingType` with `makingValue`, and:
 
 A product may have **no `subcategoryId`**.
 
+A category (main: `parentId: null`; subcategory: the `_id` of its category) has `places` (where it is offered: `GOLD-LADIES`, `SILVER-BACHHA` …; a subcategory without any is offered wherever its category is) and can have `pictures` (address of a picture for a place, or under `ALL` for everywhere) and `code`. A hidden one comes with `active: false`.
+
+A product can have `group` (`LADIES`, `GENTS`, `BACHHA`, `OTHERS`). With `customMaking: false` its own `makingType` and `makingValue` do not count: use `standardMaking[metal]` of the branch (`GET /branches`), and no making charge when that is missing (`withMaking` in `packages/shared/src/catalogue.ts`).
+
 `taxMode` is what the customer was billed with; without it the branch's setting applies, and `GST` is refused for an unregistered branch. Also queued: `{ "type": "DAIRY_PAYMENT", "payload": { "schemeId", "amountPaise", "mode", "ref" } }`.
 
 ## Push (online)

@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import { GROUPS, Group } from '@ajay/shared';
 
 /**
  * VENDOR: bought (the vendor is in `supplierId`; `purchaseId` when the purchase was entered with it).
@@ -23,10 +24,14 @@ export class Product {
   @Prop({ type: Types.ObjectId, required: true, index: true }) categoryId: Types.ObjectId;
   @Prop({ type: Types.ObjectId, index: true }) subcategoryId?: Types.ObjectId;   // optional
   @Prop({ required: true, enum: ['GOLD', 'SILVER', 'DIAMOND'] }) metal: 'GOLD' | 'SILVER' | 'DIAMOND';
+  /** Who it is for. Products from before December 2026 may have none. */
+  @Prop({ type: String, enum: GROUPS, index: true }) group?: Group;
   @Prop({ type: Number, enum: [24, 22, 18] }) karat?: number; // GOLD only — selects the 22K / 18K rate
   @Prop({ required: true }) purityPct: number;      // informational (tags/invoice); NOT used in pricing
   @Prop({ required: true }) grossMg: number;        // integer milligrams
   @Prop({ required: true }) netMg: number;          // metal weight (≤ gross)
+  /** false: the branch's standard making charge counts instead of the two fields below (see withMaking). */
+  @Prop() customMaking?: boolean;
   /** PER_GRAM: paise per gram · FLAT: paise · PERCENT: basis points (1250 = 12.5%) */
   @Prop({ required: true, enum: ['PER_GRAM', 'FLAT', 'PERCENT'], default: 'FLAT' }) makingType: 'PER_GRAM' | 'FLAT' | 'PERCENT';
   @Prop({ required: true, default: 0 }) makingValue: number;

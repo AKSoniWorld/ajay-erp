@@ -1,4 +1,4 @@
-import { hasPermission } from '@ajay/shared';
+import { GROUP_LABEL, GROUPS, groupsOf, hasPermission } from '@ajay/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
@@ -144,23 +144,24 @@ function AdjustDialog({ lot, onClose, onDone }: { lot: any; onClose: () => void;
     </Modal>);
 }
 
-interface Row { key: number; mode: 'existing' | 'new'; product?: any; pieces: string; name: string; sub: string; gross: string; net: string; mType: string; mValue: string }
-const blank = (mode: Row['mode']): Row => ({ key: Date.now() + Math.random(), mode, pieces: '1', name: '', sub: '', gross: '', net: '', mType: 'PER_GRAM', mValue: '' });
+interface Row { key: number; mode: 'existing' | 'new'; product?: any; pieces: string; name: string; group: string; sub: string; gross: string; net: string; mType: string; mValue: string }
+const blank = (mode: Row['mode']): Row => ({ key: Date.now() + Math.random(), mode, pieces: '1', name: '', group: '', sub: '', gross: '', net: '', mType: 'PER_GRAM', mValue: '' });
 
 /** Make individual items from the lot. One request: their pieces and weight come out of the lot exactly once. */
 function ConvertDialog({ lot, onClose, onDone }: { lot: any; onClose: () => void; onDone: () => void }) {
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => api<any[]>('/categories'), staleTime: 5 * 60_000 });
-  const subs: any[] = cats.data?.find(c => c._id === lot.categoryId)?.children ?? [];
+  const cat = cats.data?.find(c => c._id === lot.categoryId), ticked = groupsOf(cat?.places, lot.metal), groups = useMemo(() => (ticked.length ? ticked : [...GROUPS]), [ticked.join()]);
+  const subsFor = (r: Row): any[] => (cat?.children ?? []).filter((s: any) => !s.places?.length || s.places.includes(`${lot.metal}-${r.group || groups[0]}`));
   const [rows, setRows] = useState<Row[]>([blank('existing')]);
   const upd = (key: number, p: Partial<Row>) => setRows(rs => rs.map(r => (r.key === key ? { ...r, ...p } : r)));
   const unit = (r: Row) => (r.mode === 'existing' ? r.product?.netMg ?? 0 : mgOf(r.net || r.gross));
   const mismatch = (p: any) => p.metal !== lot.metal || (lot.metal === 'GOLD' ? p.karat !== lot.karat : Math.abs(p.purityPct - lot.purityPct) > 0.01) || String(p.categoryId) !== String(lot.categoryId);
   const pcs = rows.reduce((s, r) => s + Math.round(num(r.pieces)), 0), wt = rows.reduce((s, r) => s + Math.round(num(r.pieces)) * unit(r), 0);
   const over = pcs > lot.remainingPieces || wt > lot.remainingNetMg;
-  const rowOk = (r: Row) => Math.round(num(r.pieces)) >= 1 && (r.mode === 'existing' ? !!r.product && !mismatch(r.product) : r.name.trim().length >= 2 && mgOf(r.gross) >= 1 && (!r.net || mgOf(r.net) <= mgOf(r.gross)) && r.mValue !== '');
+  const rowOk = (r: Row) => Math.round(num(r.pieces)) >= 1 && (r.mode === 'existing' ? !!r.product && !mismatch(r.product) : r.name.trim().length >= 2 && mgOf(r.gross) >= 1 && (!r.net || mgOf(r.net) <= mgOf(r.gross)) && (!!r.group || groups.length === 1));
   const items = useMemo(() => rows.map(r => r.mode === 'existing' ? { productId: r.product?._id, pieces: Math.round(num(r.pieces)) }
-    : { pieces: Math.round(num(r.pieces)), newProduct: { name: r.name.trim(), categoryId: lot.categoryId, ...(r.sub && { subcategoryId: r.sub }), metal: lot.metal, ...(lot.metal === 'GOLD' ? { karat: lot.karat } : { purityPct: lot.purityPct }),
-        grossMg: mgOf(r.gross), netMg: mgOf(r.net || r.gross), makingType: r.mType, makingValue: rupeesToPaise(num(r.mValue)) } }), [rows, lot]);
+    : { pieces: Math.round(num(r.pieces)), newProduct: { name: r.name.trim(), group: r.group || groups[0], categoryId: lot.categoryId, ...(r.sub && { subcategoryId: r.sub }), metal: lot.metal, ...(lot.metal === 'GOLD' ? { karat: lot.karat } : { purityPct: lot.purityPct }),
+        grossMg: mgOf(r.gross), netMg: mgOf(r.net || r.gross), ...(r.mValue.trim() ? { customMaking: true, makingType: r.mType, makingValue: rupeesToPaise(num(r.mValue)) } : { customMaking: false }) } }), [rows, lot, groups]);
   const save = useSaveOnce({ path: `/bulk-stock/${lot._id}/convert`, idField: 'opId', body: () => ({ items }), text: () => `Items made from ${lot.lotNo}: ${pcs} pieces, ${grams(wt)}`, onSuccess: onDone });
   if (save.unsure) return <UnsureWindow title={`Add items from ${lot.lotNo}`} u={save.unsure} onClose={onClose} />;
   return (
@@ -174,11 +175,12 @@ function ConvertDialog({ lot, onClose, onDone }: { lot: any; onClose: () => void
             ? (r.product ? <div className="flex justify-between rounded bg-canvas p-2"><span><b>{r.product.name}</b><span className="block text-xs text-muted">{r.product.sku} · {grams(r.product.netMg)} each</span></span><button className="text-xs underline" onClick={() => upd(r.key, { product: undefined })}>Change</button></div> : <ProductPicker onPick={p => upd(r.key, { product: p })} />)
             : <div className="grid grid-cols-2 gap-3">
                 <Field label="Name"><Input value={r.name} onChange={e => upd(r.key, { name: e.target.value })} /></Field>
-                <Field label="Sub-category (optional)"><select className={inputCls} value={r.sub} onChange={e => upd(r.key, { sub: e.target.value })}><option value="">None</option>{subs.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}</select></Field>
+                <Field label="For whom"><select className={inputCls} value={r.group || (groups.length === 1 ? groups[0] : '')} onChange={e => upd(r.key, { group: e.target.value, sub: '' })}><option value="">Choose…</option>{groups.map(g => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}</select></Field>
+                <Field label="Sub-category (optional)"><select className={inputCls} value={r.sub} onChange={e => upd(r.key, { sub: e.target.value })}><option value="">None</option>{subsFor(r).map(s => <option key={s._id} value={s._id}>{s.name}</option>)}</select></Field>
                 <Field label="Gross weight each (g)"><Input inputMode="decimal" value={r.gross} onChange={e => upd(r.key, { gross: e.target.value })} /></Field>
                 <Field label="Net weight each (g)" hint="blank = same as gross"><Input inputMode="decimal" value={r.net} onChange={e => upd(r.key, { net: e.target.value })} /></Field>
                 <Field label="Making charge"><select className={inputCls} value={r.mType} onChange={e => upd(r.key, { mType: e.target.value })}><option value="PER_GRAM">₹ per gram</option><option value="FLAT">Fixed ₹</option><option value="PERCENT">% of metal</option></select></Field>
-                <Field label="Making value"><Input inputMode="decimal" value={r.mValue} onChange={e => upd(r.key, { mValue: e.target.value })} /></Field></div>}
+                <Field label="Making value" hint="blank = the standard making charge"><Input inputMode="decimal" value={r.mValue} onChange={e => upd(r.key, { mValue: e.target.value })} /></Field></div>}
           <Field label="Pieces"><Input inputMode="numeric" value={r.pieces} onChange={e => upd(r.key, { pieces: e.target.value.replace(/\D/g, '') })} /></Field>
           {r.mode === 'existing' && r.product && mismatch(r.product) && <p className="text-danger">This item is not the same metal, purity and category as the lot.</p>}
         </div>))}

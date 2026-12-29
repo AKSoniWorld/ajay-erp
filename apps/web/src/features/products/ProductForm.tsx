@@ -1,4 +1,4 @@
-import { hasPermission } from '@ajay/shared';
+import { GROUP_LABEL, GROUPS, type Group, hasPermission, makingInWords, METAL_LABEL, type Metal, METALS, codePrefix, nameFor } from '@ajay/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
@@ -19,7 +19,7 @@ import { VendorField } from '@/features/suppliers/VendorField';
 import { ItemSource } from './ItemSource';
 import { TagDialog } from './TagDialog';
 
-const blank = { name: '', shortName: '', categoryId: '', subcategoryId: '', supplierId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', stone: '', hsn: '', openingQty: '', huidRequired: false, description: '' };
+const blank = { name: '', shortName: '', group: '', categoryId: '', subcategoryId: '', supplierId: '', metal: 'GOLD', karat: '22', purity: '92.5', gross: '', net: '', makingType: 'PER_GRAM', making: '', customMaking: false, stone: '', hsn: '', openingQty: '', huidRequired: false, description: '' };
 type F = typeof blank;
 const mg = (s: string) => Math.round(num(s) * 1000);
 
@@ -37,71 +37,51 @@ export function ProductForm() {
   const set = (k: keyof F, v: string) => setF(x => ({ ...x, [k]: v }));
 
   const cats = useQuery({ queryKey: ['categories'], queryFn: () => api<any[]>('/categories') });
+  const place = f.group ? `${f.metal}-${f.group}` : '';
   const addCategory = useMutation({
-  mutationFn: () => api<any>('/categories', {
-    method: 'POST',
-    body: { name: newCategory.trim() },
-  }),
-  onSuccess: async (created) => {
-    await cats.refetch();
-    setF(x => ({
-      ...x,
-      categoryId: created._id,
-      subcategoryId: '',
-    }));
-    setNewCategory('');
-    setShowNewCategory(false);
-    setErr('');
-  },
-  onError: e => setErr((e as Error).message),
-});
-const addSubcategory = useMutation({
-  mutationFn: () => api<any>('/subcategories', {
-    method: 'POST',
-    body: {
-      name: newSubcategory.trim(),
-      categoryId: f.categoryId,
-    },
-  }),
-  onSuccess: async (created) => {
-    await cats.refetch();
-    setF(x => ({
-      ...x,
-      subcategoryId: created._id,
-    }));
-    setNewSubcategory('');
-    setShowNewSubcategory(false);
-    setErr('');
-  },
-  onError: e => setErr((e as Error).message),
-});
+    mutationFn: () => api<any>('/categories', { body: { name: newCategory.trim(), places: [place] } }),     // one that exists for gold already is then offered for silver too
+    onSuccess: async created => { await cats.refetch(); setF(x => ({ ...x, categoryId: created._id, subcategoryId: '' })); setNewCategory(''); setShowNewCategory(false); setErr(''); },
+    onError: e => setErr((e as Error).message),
+  });
+  const addSubcategory = useMutation({
+    mutationFn: () => api<any>('/subcategories', { body: { name: newSubcategory.trim(), categoryId: f.categoryId, ...(place && { places: [place] }) } }),
+    onSuccess: async created => { await cats.refetch(); setF(x => ({ ...x, subcategoryId: created._id })); setNewSubcategory(''); setShowNewSubcategory(false); setErr(''); },
+    onError: e => setErr((e as Error).message),
+  });
   const product = useQuery({ queryKey: ['product', id], queryFn: () => api(`/products/${id}`), enabled: !!id });
   const p = product.data;
   const loaded = useRef<{ id?: string; f: F }>({ f });
   useEffect(() => {
     if (!p) return;
-    const now: F = { name: p.name, shortName: p.shortName ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId ?? '', supplierId: p.supplierId ?? '', metal: p.metal, karat: String(p.karat ?? 22),
+    const now: F = { name: p.name, shortName: p.shortName ?? '', group: p.group ?? '', categoryId: p.categoryId, subcategoryId: p.subcategoryId ?? '', supplierId: p.supplierId ?? '', metal: p.metal, karat: String(p.karat ?? 22),
       purity: String(p.purityPct ?? 92.5), gross: String(p.grossMg / 1000), net: String(p.netMg / 1000), makingType: p.makingType,
-      making: String(p.makingValue / 100), stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired, description: p.description ?? '' };
+      making: p.customMaking === false ? '' : String(p.makingValue / 100), customMaking: p.customMaking !== false, stone: String((p.stoneValuePaise ?? 0) / 100), hsn: p.hsn ?? '', openingQty: '', huidRequired: !!p.huidRequired, description: p.description ?? '' };
     // the product is read again after stock or a photo is added: what is being typed in the other fields must survive that
     const was = loaded.current; loaded.current = { id, f: now };
     setF(x => was.id === id ? { ...now, ...Object.fromEntries(Object.entries(x).filter(([k, v]) => v !== was.f[k as keyof F])) } : now);
     QRCode.toDataURL(p.qrPayload, { margin: 1, width: 180, errorCorrectionLevel: 'M' }).then(setQr);
   }, [p]);
 
-  const subs = cats.data?.find(c => c._id === f.categoryId)?.children ?? [];
+  const cat = cats.data?.find(c => c._id === f.categoryId), offered = (c: any) => !!place && !!c.places?.includes(place);
+  const subs: any[] = (cat?.children ?? []).filter((c: any) => !place || !c.places?.length || c.places.includes(place) || c._id === f.subcategoryId), design = subs.find(c => c._id === f.subcategoryId);
+  // a new product gets a name from its category, until one is typed
+  const suggested = useRef('');
+  useEffect(() => {
+    if (id) return;
+    const now = nameFor(f.group as Group | '', cat?.name, design?.name), was = suggested.current; suggested.current = now;
+    setF(x => (!x.name || x.name === was ? { ...x, name: now } : x));
+  }, [id, f.group, cat?.name, design?.name]);
+  const standard = branch?.standardMaking?.[f.metal as Metal];
   const body = () => ({
-    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), ...(canVendor && (f.supplierId ? { supplierId: f.supplierId } : id ? { supplierId: null } : {})), metal: f.metal,
+    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), ...(f.group && { group: f.group }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), ...(canVendor && (f.supplierId ? { supplierId: f.supplierId } : id ? { supplierId: null } : {})), metal: f.metal,
     ...(f.metal === 'GOLD' ? { karat: Number(f.karat) } : { purityPct: num(f.purity) }),
         grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross),
-    ...(f.making.trim() !== '' ? {
-      makingType: f.makingType,
-      makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)),
-    } : {}),
+    customMaking: f.customMaking,
+    ...(f.customMaking && { makingType: f.makingType, makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)) }),
     stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn && { hsn: f.hsn }), description: f.description.trim(),
   });
   const hasCategory = !!cats.data?.some(c => c._id === f.categoryId);          // an item that was sold directly on a bill has none yet
-  const valid = f.name.trim().length >= 2 && hasCategory && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
+  const valid = f.name.trim().length >= 2 && hasCategory && (!!id || !!f.group) && (!f.customMaking || f.making.trim() !== '') && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));
   const [requestId] = useState(newId), [huidText, setHuidText] = useState('');
   const huids = f.huidRequired && f.metal !== 'DIAMOND' ? readHuids(huidText) : { list: [], bad: [], twice: [] };
   const pieces = f.openingQty === '' ? Math.max(1, huids.list.length) : Number(f.openingQty);                  // left empty: one piece, or one per HUID
@@ -140,107 +120,36 @@ const addSubcategory = useMutation({
       {p?.soldDirectly && canVendor && <ItemSource key={p._id} product={p} onChanged={() => { for (const k of ['product', 'products']) qc.invalidateQueries({ queryKey: [k] }); }} />}
 
       <form className="mt-6 grid gap-5 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
-        <Field label="Name"><Input disabled={dis} value={f.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Gold Chain 22K" autoFocus={!id} /></Field>
+        <div className="space-y-4 rounded-lg border border-line bg-paper p-4 sm:col-span-2">
+          <Choice label="Metal" value={f.metal} disabled={dis} options={METALS.map(m => [m, METAL_LABEL[m]])} onChange={v => setF(x => ({ ...x, metal: v, ...(!id && { categoryId: '', subcategoryId: '' }) }))} />
+          <Choice label="For whom" value={f.group} disabled={dis} options={GROUPS.map(g => [g, GROUP_LABEL[g]])} onChange={v => setF(x => ({ ...x, group: v, ...(!id && { categoryId: '', subcategoryId: '' }) }))} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Field label="Category"><select disabled={dis || (!id && !f.group)} className={inputCls} value={f.categoryId} onChange={e => setF(x => ({ ...x, categoryId: e.target.value, subcategoryId: '' }))}>
+                <option value="">{id || f.group ? 'Choose…' : 'Choose metal and group first'}</option>
+                {cats.data?.filter(offered).map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+                {cats.data?.some(c => !offered(c)) && <optgroup label={place ? 'Not ticked for this yet' : 'All'}>{cats.data.filter(c => !offered(c)).map(c => <option key={c._id} value={c._id}>{c.name}</option>)}</optgroup>}
+              </select></Field>
+              {canWrite && place && <button type="button" className="mt-2 text-sm text-gold-deep underline" onClick={() => setShowNewCategory(v => !v)}>+ Add new category</button>}
+              {showNewCategory && place && <div className="mt-2 rounded-lg border border-line p-3">
+                <Field label="New category name" hint={`For ${METAL_LABEL[f.metal as Metal]}, ${GROUP_LABEL[f.group as Group]}. Tick more on the Categories page.`}><Input value={newCategory} onChange={e => setNewCategory(e.target.value)} placeholder="e.g. Necklace" /></Field>
+                <Button type="button" className="mt-2" disabled={newCategory.trim().length < 2} busy={addCategory.isPending} onClick={() => addCategory.mutate()}>Save category</Button></div>}
+            </div>
+            <div>
+              <Field label="Subcategory / design (optional)"><select disabled={dis || !f.categoryId} className={inputCls} value={f.subcategoryId} onChange={e => set('subcategoryId', e.target.value)}>
+                <option value="">None</option>{subs.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}</select></Field>
+              {canWrite && hasCategory && <button type="button" className="mt-2 text-sm text-gold-deep underline" onClick={() => setShowNewSubcategory(v => !v)}>+ Add new design</button>}
+              {showNewSubcategory && hasCategory && <div className="mt-2 rounded-lg border border-line p-3">
+                <Field label="New design name"><Input value={newSubcategory} onChange={e => setNewSubcategory(e.target.value)} placeholder="e.g. Dulhan Payal" /></Field>
+                <Button type="button" className="mt-2" disabled={newSubcategory.trim().length < 2} busy={addSubcategory.isPending} onClick={() => addSubcategory.mutate()}>Save design</Button></div>}
+            </div>
+          </div>
+          <p className="rounded bg-canvas p-2 text-sm">{[METAL_LABEL[f.metal as Metal], f.group && GROUP_LABEL[f.group as Group], cat?.name, design?.name].filter(Boolean).join(' → ')}
+            <span className="num block text-xs text-muted">{id ? `Product code ${p?.sku ?? ''}. It stays, because it is on the tag.` : f.group && cat ? `Product code ${codePrefix(f.metal as Metal, f.group as Group, cat.code ?? '…')}-…, given when it is saved` : 'The product code is given when it is saved'}</span></p>
+        </div>
+        <Field label="Name"><Input disabled={dis} value={f.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Gold Chain 22K" /></Field>
         <Field label="Name on the tag" hint="Short, up to about 16 letters. Leave empty to use the start of the name."><Input disabled={dis} value={f.shortName} onChange={e => set('shortName', e.target.value)} maxLength={20} /></Field>
-       <div>
-  <Field label="Category">
-    <select
-      disabled={dis}
-      className={inputCls}
-      value={f.categoryId}
-      onChange={e => setF(x => ({
-        ...x,
-        categoryId: e.target.value,
-        subcategoryId: '',
-      }))}
-    >
-      <option value="">Choose…</option>
-      {cats.data?.map(c => (
-        <option key={c._id} value={c._id}>{c.name}</option>
-      ))}
-    </select>
-  </Field>
-
-  {canWrite && (
-    <button
-      type="button"
-      className="mt-2 text-sm text-gold-deep underline"
-      onClick={() => setShowNewCategory(v => !v)}
-    >
-      + Add new category
-    </button>
-  )}
-
-  {showNewCategory && (
-    <div className="mt-2 rounded-lg border border-line p-3">
-      <Field label="New category name">
-        <Input
-          value={newCategory}
-          onChange={e => setNewCategory(e.target.value)}
-          placeholder="e.g. Necklace"
-        />
-      </Field>
-      <Button
-        type="button"
-        className="mt-2"
-        disabled={newCategory.trim().length < 2}
-        busy={addCategory.isPending}
-        onClick={() => addCategory.mutate()}
-      >
-        Save category
-      </Button>
-    </div>
-  )}
-</div>
-
-<div>
-  <Field label="Subcategory (optional)">
-    <select
-      disabled={dis || !f.categoryId}
-      className={inputCls}
-      value={f.subcategoryId}
-      onChange={e => set('subcategoryId', e.target.value)}
-    >
-      <option value="">None</option>
-      {subs.map((c: any) => (
-        <option key={c._id} value={c._id}>{c.name}</option>
-      ))}
-    </select>
-  </Field>
-
-  {canWrite && f.categoryId && (
-    <button
-      type="button"
-      className="mt-2 text-sm text-gold-deep underline"
-      onClick={() => setShowNewSubcategory(v => !v)}
-    >
-      + Add new subcategory
-    </button>
-  )}
-
-  {showNewSubcategory && (
-    <div className="mt-2 rounded-lg border border-line p-3">
-      <Field label="New subcategory name">
-        <Input
-          value={newSubcategory}
-          onChange={e => setNewSubcategory(e.target.value)}
-          placeholder="e.g. Chain"
-        />
-      </Field>
-      <Button
-        type="button"
-        className="mt-2"
-        disabled={newSubcategory.trim().length < 2}
-        busy={addSubcategory.isPending}
-        onClick={() => addSubcategory.mutate()}
-      >
-        Save subcategory
-      </Button>
-    </div>
-  )}
-</div>
         {canVendor && <VendorField disabled={dis} value={f.supplierId} onChange={v => set('supplierId', v)} hint="Who made or supplied it, in case of a quality problem. Sales staff do not see it." />}
-        <Field label="Metal"><select disabled={dis} className={inputCls} value={f.metal} onChange={e => set('metal', e.target.value)}><option value="GOLD">Gold</option><option value="SILVER">Silver</option><option value="DIAMOND">Diamond</option></select></Field>
         {f.metal === 'GOLD'
           ? <Field label="Karat" hint="Decides which gold rate prices this piece"><select disabled={dis} className={inputCls} value={f.karat} onChange={e => set('karat', e.target.value)}><option value="24">24K (100%)</option><option value="22">22K (91.6%)</option><option value="18">18K (75%)</option></select></Field>
           : <Field label="Purity %" hint="Shown on the tag and bill"><Input disabled={dis} inputMode="decimal" value={f.purity} onChange={e => set('purity', e.target.value)} /></Field>}
@@ -251,13 +160,17 @@ const addSubcategory = useMutation({
         </div>}
         <Field label="Gross weight (g)"><Input disabled={dis} inputMode="decimal" value={f.gross} onChange={e => set('gross', e.target.value)} /></Field>
         <Field label="Net metal weight (g)" hint="Weight without stones. Leave empty if the same as gross." error={f.net && mg(f.net) > mg(f.gross) ? 'Net cannot be more than gross' : undefined}><Input disabled={dis} inputMode="decimal" value={f.net} onChange={e => set('net', e.target.value)} /></Field>
-        <Field label="Making charge (Optional)">
-          <select disabled={dis} className={inputCls} value={f.makingType} onChange={e => set('makingType', e.target.value)}>
-            <option value="PER_GRAM">₹ per gram of net weight</option><option value="FLAT">A fixed ₹ amount per piece</option><option value="PERCENT">% of the metal value</option></select></Field>
-        <Field label={f.makingType === 'PERCENT' ? 'Making (%)' : f.makingType === 'PER_GRAM' ? 'Making (₹ per gram)' : 'Making (₹)'}><Input disabled={dis} inputMode="decimal" value={f.making} onChange={e => set('making', e.target.value)} /></Field>
+        <div className="space-y-3 sm:col-span-2">
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" disabled={dis} checked={f.customMaking} onChange={e => setF(x => ({ ...x, customMaking: e.target.checked }))} /><span>Custom making charge<span className={`block text-xs ${standard || f.customMaking ? 'text-muted' : 'text-warn'}`}>
+            {f.customMaking ? 'Only for this product.' : standard ? `Not ticked: the standard one counts. For ${METAL_LABEL[f.metal as Metal].toLowerCase()} at ${branch!.name}: ${makingInWords(standard)}.` : `No standard making charge is set for ${METAL_LABEL[f.metal as Metal].toLowerCase()} yet, so this would be billed without one. Set it under Money → Making charge, or tick this.`}</span></span></label>
+          {f.customMaking && <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Making charge"><select disabled={dis} className={inputCls} value={f.makingType} onChange={e => set('makingType', e.target.value)}>
+              <option value="PER_GRAM">₹ per gram of net weight</option><option value="FLAT">A fixed ₹ amount per piece</option><option value="PERCENT">% of the metal value</option></select></Field>
+            <Field label={f.makingType === 'PERCENT' ? 'Making (%)' : f.makingType === 'PER_GRAM' ? 'Making (₹ per gram)' : 'Making (₹)'} hint="0 for none"><Input disabled={dis} inputMode="decimal" value={f.making} onChange={e => set('making', e.target.value)} /></Field></div>}
+        </div>
         <Field label="Stone / diamond value (₹)" hint="Added to the bill as it is"><Input disabled={dis} inputMode="decimal" value={f.stone} onChange={e => set('stone', e.target.value)} placeholder="0" /></Field>
         <Field label="HSN code" hint="Leave empty for 7113 (jewellery)"><Input disabled={dis} value={f.hsn} onChange={e => set('hsn', e.target.value)} maxLength={8} /></Field>
-        <Field label="Description" hint="Shown in the phone app"><Input disabled={dis} value={f.description} onChange={e => set('description', e.target.value)} maxLength={1000} /></Field>
+        <Field label="Description" hint="For example size, stone weight, handmade or machine-made. Shown in the phone app."><Input disabled={dis} value={f.description} onChange={e => set('description', e.target.value)} maxLength={1000} /></Field>
         {!id && canStock && <Field label={`Opening stock at ${branch?.name ?? 'this branch'}`} hint="Left empty: 1 piece. Type 0 if none is in the shop yet." error={huids.list.length > pieces ? `${huids.list.length} HUID numbers for ${pieces} piece(s)` : undefined}><Input inputMode="numeric" value={f.openingQty} onChange={e => set('openingQty', e.target.value.replace(/\D/g, ''))} placeholder={String(pieces)} /></Field>}
 
         <div className="sm:col-span-2">
@@ -299,6 +212,14 @@ const addSubcategory = useMutation({
       {tag && p && <TagDialog initial={[{ productId: p._id, name: p.name, sku: p.sku, copies: 1 }]} onClose={() => setTag(false)} />}
     </div>
   );
+}
+
+/** Buttons in a row, one of them chosen. */
+function Choice({ label, value, options, disabled, onChange }: { label: string; value: string; options: string[][]; disabled?: boolean; onChange: (v: string) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label}><div className="mb-1 text-sm font-medium">{label}</div><div className="flex flex-wrap gap-2">{options.map(([v, text]) => (
+      <button key={v} type="button" role="radio" aria-checked={value === v} disabled={disabled} onClick={() => value !== v && onChange(v)}
+        className={`rounded border px-4 py-2 text-sm disabled:opacity-60 ${value === v ? 'border-gold bg-gold-wash font-semibold' : 'border-line bg-paper hover:border-gold'}`}>{text}</button>))}</div></div>);
 }
 
 /** More pieces of this product arrived: how many, and their HUIDs. A wrong count is corrected on the Stock page, with a reason. */

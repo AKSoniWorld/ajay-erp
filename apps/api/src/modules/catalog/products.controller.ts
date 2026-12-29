@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, StreamableFile,
+  Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, StreamableFile,
   UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -28,6 +28,10 @@ export class ProductsController {
     const ids = r.items.map(p => String(p._id)), qty = await this.inventory.branchQty(q.branchId, ids);   // the branch scope guard has checked branchId
     return { ...r, items: items.map((p, n) => ({ ...p, stockQty: qty.get(ids[n]) ?? 0 })) };
   }
+
+  /** Items without any making charge, and the button that gives them the standard one. */
+  @Get('standard-making') @RequirePermission('product.write') withoutMaking() { return this.svc.withoutMaking(); }
+  @Post('standard-making') @HttpCode(200) @RequirePermission('product.write') useStandardMaking() { return this.svc.useStandardMaking(); }
 
   @Get('by-code/:code') @RequirePermission('product.read')
   byCode(@Param('code') code: string) { return this.svc.findByCode(code); }

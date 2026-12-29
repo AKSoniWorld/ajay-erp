@@ -1,4 +1,4 @@
-import { HeldDraft, PAPERS, Paper, buildOfflineSalePayload, buildQuote, finishOnce, hasPermission, manualRateTooFar, staffDiscountAllowed, staffDiscountProblem } from '@ajay/shared';
+import { HeldDraft, PAPERS, Paper, buildOfflineSalePayload, buildQuote, finishOnce, hasPermission, manualRateTooFar, staffDiscountAllowed, staffDiscountProblem, withMaking } from '@ajay/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -140,12 +140,12 @@ export function PosPage() {
       for (const [k, v] of Object.entries(rateOverrides))        // the server would refuse it, but only after the customer has left
         if (shopRates[k] && manualRateTooFar(v, shopRates[k].ratePerGramPaise)) throw new Error(`${k.replace('_', ' ')} rate ${formatINR(v)}/g is more than 25% away from the current rate ${formatINR(shopRates[k].ratePerGramPaise)}/g. Please check the amount.`);
       const saleRates = { ...shopRates, ...Object.fromEntries(Object.entries(rateOverrides).map(([k, v]) => [k, { ratePerGramPaise: v }])) };
-      const data = buildQuote({ products: pricing.data.products, saleRates, exchangeRates: rateMap(pricing.data.rates, 'EXCHANGE'),
+      const data = buildQuote({ products: pricing.data.products, standardMaking: branch?.standardMaking, saleRates, exchangeRates: rateMap(pricing.data.rates, 'EXCHANGE'),
         lines: body.lines, exchanges: exchangesBody, dairyAdjustment: total, dairyAvailable: available, discountPaise: discountReq, taxMode: effTax });
       const tooMuch = role === 'STAFF' ? staffDiscountProblem(branch?.staffDiscount, data.fullPrice, data.totals.grossTotal) : null;      // the server would hold the bill
       return { data, error: tooMuch ? new Error(tooMuch) : null as Error | null };
     } catch (e) { return { data: undefined, error: e as Error }; }
-  }, [local, body, pricing.data, dairyBody, schemes, exchangesBody, effTax, discountReq, rateOverrides, role, branch?.staffDiscount]);
+  }, [local, body, pricing.data, dairyBody, schemes, exchangesBody, effTax, discountReq, rateOverrides, role, branch?.staffDiscount, branch?.standardMaking]);
   const qData: any = local ? localQuote?.data : serverQuote.data;
   const qError: Error | null = local ? localQuote?.error ?? null : serverQuote.isError && !(serverQuote.error instanceof TypeError) ? (serverQuote.error as Error) : null;
   const qBusy = local ? pricing.isLoading : serverQuote.isFetching;
@@ -164,7 +164,8 @@ export function PosPage() {
   const canFinish = !!branch && cart.length > 0 && !!customer && !!t && !qBusy && !qError && huidsOk && (left === 0 || (allowDue && canLeaveDue));
 
   // ---- cart ----
-  const add = (i: SearchItem) => {
+  const add = (found: SearchItem) => {
+    const i = withMaking(found, branch?.standardMaking);      // without a making charge of its own: the branch's standard one
     setNotice('');
     if (i.qty <= 0) return setNotice(`${i.name} is out of stock at this branch.`);
     if (i.huidRequired && local) return setNotice(`${i.name} carries a HUID, so it can only be billed while connected.`);

@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
-import { PAPERS, Paper } from '@ajay/shared';
+import { PAPERS, Paper, StandardMaking } from '@ajay/shared';
 
 @Schema({ timestamps: true })
 export class Branch {
@@ -21,6 +21,8 @@ export class Branch {
   @Prop({ default: true }) gstRegistered: boolean;
   /** The most sales staff may take off a bill here: a share of the bill (%), an amount, or both (the lower counts). Not set = no limit. Set by the admin or this branch's owner. */
   @Prop({ type: Object }) staffDiscount?: { maxPct?: number | null; maxPaise?: number | null; setBy?: string; setAt?: Date };
+  /** The making charge of all items without one of their own, per metal. Set by the admin (also for all branches at once) or this branch's owner. */
+  @Prop({ type: Object }) standardMaking?: StandardMaking & { setBy?: string; setAt?: Date };
   /** The branch's own UPI ID. Bills show a QR with this ID and the exact amount. Set by the admin or this branch's owner, never by sales staff. */
   @Prop({ type: Object }) upi?: { id: string; name?: string; setBy?: string; setAt?: Date } | null;
   @Prop({ default: true }) active: boolean;

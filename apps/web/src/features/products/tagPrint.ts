@@ -13,13 +13,13 @@ export async function printLabelsInBrowser(items: { label: TagLabelData; copies:
   const tags: string[] = [];
   for (const { label: l, copies } of items) {
     const qr = await QRCode.toString(l.qr, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' });
-    for (let i = 0; i < copies; i++) tags.push(`<div class="tag"><div class="txt"><b class="n">${esc(l.shortName)}</b><span>${esc(l.sku)}</span><b>${esc(l.grade)}</b>
+    for (let i = 0; i < copies; i++) tags.push(`<div class="tag"><div class="txt"><b class="n">${esc(l.shortName)}</b><span${l.sku.length > 12 ? ' class="c"' : ''}>${esc(l.sku)}</span><b>${esc(l.grade)}</b>
       <span>G ${esc(l.gross)} g</span><span>N ${esc(l.net)} g</span><span class="br">${esc(l.branchName)}</span></div><div class="qr">${qr}</div></div>`);
   }
   const html = `<!doctype html><meta charset="utf-8"><style>
     @page{size:${w}mm 25mm;margin:0} *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;color:#000}
     .tag{width:${w}mm;height:25mm;padding:1.3mm;display:flex;gap:1mm;page-break-after:always;overflow:hidden}
-    .txt{flex:1;min-width:0;display:flex;flex-direction:column;font-size:6.5pt;line-height:1.2}.n{font-size:8pt}.br{margin-top:auto;font-size:5.5pt}
+    .txt{flex:1;min-width:0;display:flex;flex-direction:column;font-size:6.5pt;line-height:1.2}.n{font-size:8pt}.c{font-size:5.6pt;line-height:1.4}.br{margin-top:auto;font-size:5.5pt}
     .txt span,.n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qr{width:16mm;height:16mm;align-self:center}.qr svg{width:100%;height:100%}</style>${tags.join('')}`;
   const f = document.createElement('iframe');
   Object.assign(f.style, { position: 'fixed', width: '0', height: '0', border: '0' });

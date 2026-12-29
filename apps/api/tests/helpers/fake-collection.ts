@@ -28,7 +28,7 @@ export class Fake {
     });
   }
   private q(get: () => any) {
-    const q: any = { session: () => q, select: () => q, lean: async () => get(), sort: () => q, skip: () => q, limit: () => q, then: (res: any, rej: any) => Promise.resolve(get()).then(res, rej) };
+    const q: any = { session: () => q, select: () => q, lean: async () => get(), sort: () => q, skip: () => q, limit: () => q, collation: () => q, then: (res: any, rej: any) => Promise.resolve(get()).then(res, rej) };
     return q;
   }
   async create(input: any, _opts?: any): Promise<any> { const single = !Array.isArray(input), arr: any[] = single ? [input] : input; const out = this.createMany(arr); return single ? out[0] : out; }
@@ -46,12 +46,13 @@ export class Fake {
   private apply(d: any, u: any) {
     for (const [k, v] of Object.entries(u.$inc ?? {})) this.path(d, k, (o, l) => { o[l] = (o[l] ?? 0) + (v as number); });
     for (const [k, v] of Object.entries(u.$set ?? {})) this.path(d, k, (o, l) => { o[l] = v; });
-    for (const k of Object.keys(u.$unset ?? {})) delete d[k];
+    for (const k of Object.keys(u.$unset ?? {})) this.path(d, k, (o, l) => { delete o[l]; });
     for (const [k, v] of Object.entries<any>(u.$push ?? {})) {
       const by = v?.$sort && Object.entries<any>(v.$sort)[0], list = [...(d[k] ?? []), ...(v?.$each ?? [v])];
       if (by) list.sort((a, b) => (+a[by[0]] - +b[by[0]]) * by[1]);
       d[k] = v?.$slice < 0 ? list.slice(v.$slice) : list;
     }
+    for (const [k, v] of Object.entries<any>(u.$addToSet ?? {})) d[k] = [...new Set([...(d[k] ?? []), ...(v?.$each ?? [v])])];
     for (const [k, v] of Object.entries<any>(u.$pull ?? {})) d[k] = (d[k] ?? []).filter((x: any) => !this.ok(x, v));
   }
   /** `$set: { 'list.$': x }` changes the entry that the filter found, as MongoDB does. */

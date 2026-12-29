@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AuthUser } from '@ajay/shared';
 import { Branch } from './branch.schema';
-import { CreateBranchDto, StaffDiscountDto, UpdateBranchDto, UpiDto } from './dto/branch.dto';
+import { CreateBranchDto, MakingDto, StaffDiscountDto, StandardMakingDto, UpdateBranchDto, UpiDto } from './dto/branch.dto';
 
 @Injectable()
 export class BranchesService {
@@ -43,6 +43,15 @@ export class BranchesService {
     const staffDiscount = { maxPct: dto.maxPct ?? null, maxPaise: dto.maxPaise ?? null, setBy: user.id, setAt: new Date() };
     if (!id) { await this.model.updateMany({}, { $set: { staffDiscount } }); return this.list(user); }
     const b = await this.model.findByIdAndUpdate(id, { $set: { staffDiscount } }, { new: true });
+    if (!b) throw new NotFoundException('Branch not found');
+    return b;
+  }
+  /** One branch, or every branch when `id` is null. Bills that are finished keep the making charge they were made with. */
+  async setStandardMaking(id: string | null, dto: StandardMakingDto, user: AuthUser) {
+    const one = (m?: MakingDto | null) => (m ? { makingType: m.makingType, makingValue: m.makingValue } : null);
+    const standardMaking = { GOLD: one(dto.GOLD), SILVER: one(dto.SILVER), DIAMOND: one(dto.DIAMOND), setBy: user.id, setAt: new Date() };
+    if (!id) { await this.model.updateMany({}, { $set: { standardMaking } }); return this.list(user); }
+    const b = await this.model.findByIdAndUpdate(id, { $set: { standardMaking } }, { new: true });
     if (!b) throw new NotFoundException('Branch not found');
     return b;
   }

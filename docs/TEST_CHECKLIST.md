@@ -13,6 +13,10 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 6. [ ] Opening stock: 5 of the chain at A.
 6a. [ ] Add a ring with a category but **no subcategory** and **no opening stock** → it is saved and has 1 piece at A.
 6b. [ ] Add an item with **This item has a HUID** ticked and two HUIDs typed → 2 pieces, and both HUIDs are listed on its page. Open it again, **Add to stock** 1 piece with its HUID → 3 pieces.
+6c. [ ] **Categories** → **Upload many pictures**: choose the pictures and their metal, **Save** → they are listed with their pictures. Do it once more → nothing is added twice. On the phone, pull down to sync → the same categories under that metal; the row Ladies, Gents, Bachha, Others chooses among them.
+6d. [ ] Hide a category with a product in it → refused. Hide an empty one → it is gone from the lists; add the same name again → it is back.
+6e. [ ] **Making charge**: set ₹ per gram for gold and % for silver. Add a silver Payal for ladies **without** the tick *Custom making charge* → its code is `SIL-LAD-PAY-…`; on a bill its making charge is that % of the metal value. Add one **with** the tick → its own charge. Change the standard charge → the first one follows, the second does not, a finished bill neither.
+6f. [ ] On the phone: add an item, press **Save and add next** → only photo and weight are asked again, and the code of the saved item is shown.
 7. [ ] **Print tag**: test tag, then the chain's tag. Size is right; the QR scans with a phone and reads `AJ:<SKU>`.
 
 ## B. Selling at branch A (Sales staff)

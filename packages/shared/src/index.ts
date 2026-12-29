@@ -39,6 +39,7 @@ export const PHOTO_URL = /^\/api\/v1\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/;
 export const PAPERS = ['A4', 'A5', '80MM'] as const;
 export type Paper = (typeof PAPERS)[number];
 
+export * from './catalogue';
 export * from './loan';
 export * from './money-in';
 export * from './new-item';
