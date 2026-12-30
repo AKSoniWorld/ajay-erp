@@ -7,6 +7,7 @@ import { dateIST, formatINR, grams } from '@/lib/format';
 import { useActiveBranch, useBranches, useDebounced } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
+import { MobileField, mobileOk } from '@/components/ui/MobileField';
 import { Modal } from '@/components/ui/Modal';
 import { Money } from '@/components/ui/Money';
 import { NewPurchase, PurchaseDialog } from './PurchaseDialogs';
@@ -74,7 +75,7 @@ export function SupplierForm({ supplier, onClose, onSaved }: { supplier?: any; o
   const role = useAuth(s => s.user!.role);
   const [name, setName] = useState(supplier?.name ?? ''), [mobile, setMobile] = useState(supplier?.mobile ?? ''), [address, setAddress] = useState(supplier?.address ?? '');
   const [gstin, setGstin] = useState(supplier?.gstin ?? ''), [remarks, setRemarks] = useState(supplier?.remarks ?? ''), [active, setActive] = useState(supplier?.active !== false);
-  const bad = gstin !== '' && !GSTIN.test(gstin), badMobile = mobile !== '' && !/^[6-9]\d{9}$/.test(mobile);
+  const bad = gstin !== '' && !GSTIN.test(gstin), badMobile = !mobileOk(mobile, true);
   const save = useMutation({
     mutationFn: () => api(supplier ? `/suppliers/${supplier._id}` : '/suppliers', { method: supplier ? 'PATCH' : 'POST',
       body: { name: name.trim(), ...(mobile && { mobile }), ...(address && { address }), ...(gstin && { gstin }), ...(remarks && { remarks }), ...(supplier && { active }) } }),
@@ -84,7 +85,7 @@ export function SupplierForm({ supplier, onClose, onSaved }: { supplier?: any; o
     <Modal title={supplier ? 'Edit supplier' : 'Add supplier'} onClose={onClose}>
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
         <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} /></Field>
-        <Field label="Mobile (optional)" error={badMobile ? 'Enter a 10-digit mobile number' : undefined}><Input inputMode="numeric" maxLength={10} value={mobile} onChange={e => setMobile(e.target.value.replace(/\D/g, ''))} /></Field>
+        <MobileField label="Mobile (optional)" optional value={mobile} onChange={setMobile} />
         <Field label="Address (optional)"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
         <Field label="GSTIN (optional)" error={bad ? 'That does not look like a valid GSTIN' : undefined}><Input value={gstin} maxLength={15} onChange={e => setGstin(e.target.value.toUpperCase())} /></Field>
         <Field label="Remarks"><Input value={remarks} onChange={e => setRemarks(e.target.value)} /></Field>

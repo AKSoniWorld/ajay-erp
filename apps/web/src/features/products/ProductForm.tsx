@@ -73,12 +73,12 @@ export function ProductForm() {
   }, [id, f.group, cat?.name, design?.name]);
   const standard = branch?.standardMaking?.[f.metal as Metal];
   const body = () => ({
-    name: f.name.trim(), ...(f.shortName.trim() && { shortName: f.shortName.trim() }), ...(f.group && { group: f.group }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), ...(canVendor && (f.supplierId ? { supplierId: f.supplierId } : id ? { supplierId: null } : {})), metal: f.metal,
+    name: f.name.trim(), ...(f.shortName.trim() ? { shortName: f.shortName.trim() } : id ? { shortName: null } : {}), ...(f.group && { group: f.group }), categoryId: f.categoryId, ...(f.subcategoryId ? { subcategoryId: f.subcategoryId } : id ? { subcategoryId: null } : {}), ...(canVendor && (f.supplierId ? { supplierId: f.supplierId } : id ? { supplierId: null } : {})), metal: f.metal,
     ...(f.metal === 'GOLD' ? { karat: Number(f.karat) } : { purityPct: num(f.purity) }),
         grossMg: mg(f.gross), netMg: f.net ? mg(f.net) : mg(f.gross),
     customMaking: f.customMaking,
     ...(f.customMaking && { makingType: f.makingType, makingValue: f.makingType === 'PERCENT' ? Math.round(num(f.making) * 100) : rupeesToPaise(num(f.making)) }),
-    stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn && { hsn: f.hsn }), description: f.description.trim(),
+    stoneValuePaise: rupeesToPaise(num(f.stone)), ...((id || f.huidRequired) && { huidRequired: f.huidRequired }), ...(f.hsn.trim() ? { hsn: f.hsn.trim() } : id ? { hsn: '7113' } : {}), description: f.description.trim(),
   });
   const hasCategory = !!cats.data?.some(c => c._id === f.categoryId);          // an item that was sold directly on a bill has none yet
   const valid = f.name.trim().length >= 2 && hasCategory && (!!id || !!f.group) && (!f.customMaking || f.making.trim() !== '') && mg(f.gross) > 0 && (!f.net || mg(f.net) <= mg(f.gross));

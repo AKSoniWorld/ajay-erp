@@ -19,6 +19,7 @@ export interface OfflineSaleInput {
   offlineAt: string;
   provisionalNo: string;
   printPhotos?: boolean;
+  orderId?: string;                                        // the custom order this bill is for
 }
 
 export function buildOfflineSalePayload(i: OfflineSaleInput): Record<string, unknown> {
@@ -37,6 +38,7 @@ export function buildOfflineSalePayload(i: OfflineSaleInput): Record<string, unk
     offlineAt: i.offlineAt,
     provisionalNo: i.provisionalNo,
     ...(i.printPhotos === false && { printPhotos: false }),
+    ...(i.orderId && { orderId: i.orderId }),
   };
 }
 

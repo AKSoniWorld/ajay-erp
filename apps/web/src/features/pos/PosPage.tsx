@@ -1,7 +1,7 @@
-import { HeldDraft, PAPERS, Paper, buildOfflineSalePayload, buildQuote, finishOnce, hasPermission, manualRateTooFar, staffDiscountAllowed, staffDiscountProblem, withMaking } from '@ajay/shared';
+import { HeldDraft, PAPERS, Paper, buildOfflineSalePayload, buildQuote, finishOnce, hasPermission, manualRateTooFar, orderPiece, staffDiscountAllowed, staffDiscountProblem, withMaking } from '@ajay/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatINR, grams, rupeesToPaise } from '@/lib/format';
@@ -26,6 +26,7 @@ import { PaymentPanel, paise, payRows } from './PaymentPanel';
 import { CartLine, CustomerLite, DEFAULT_PURITY, DairyRow, ExRow, PayRow, SearchItem, gradeLabel, num, toExchange } from './types';
 import { GoldPanel, GoldRow, gramsToMg } from '@/features/gold/GoldPosPanel';
 import { HuidPicker } from '@/features/huid/Huid';
+import { itemLine } from '@/features/orders/bits';
 import { RateNotice } from '@/features/rates/RateNotice';
 import { GRADES, useRates } from '@/features/rates/useRates';
 import { useHotkeys } from './useHotkeys';
@@ -40,6 +41,11 @@ const gradeOf = (l: CartLine): string | null => (l.metal === 'GOLD' ? (l.karat ?
 /** Photos on the printed bill: the last choice on this till is kept. */
 const PHOTOS_KEY = 'ajay:print-photos';
 const photosWanted = () => { try { return localStorage.getItem(PHOTOS_KEY) !== 'no'; } catch { return true; } };
+/** The finished piece of a custom order as a line. It has the order's own id: that is how the server knows it. */
+const orderLine = (o: any, standard: Parameters<typeof withMaking>[1]): CartLine => {
+  const item = orderPiece(o.item, o.done), m = withMaking<{ metal: string; customMaking?: boolean; makingType?: CartLine['makingType']; makingValue?: number }>({ metal: item.metal, customMaking: false }, standard);
+  return { productId: o._id, name: item.name, sku: o.orderNo, metal: item.metal, karat: item.karat, netMg: item.netMg!, qty: o.item.pieces, stock: 100, newItem: item, makingType: m.makingValue ? m.makingType : 'PER_GRAM', makingValue: m.makingValue ?? 0, ...(o.done.photo && { photo: o.done.photo }) };
+};
 interface Done { id?: string; number: string; payable: number; due: number; provisional?: boolean; receipt?: ReceiptData }
 
 export function PosPage() {
@@ -64,6 +70,10 @@ export function PosPage() {
   const choosePhotos = (on: boolean) => { setPrintPhotos(on); try { localStorage.setItem(PHOTOS_KEY, on ? 'yes' : 'no'); } catch { /* only not remembered */ } };
   const searchRef = useRef<HTMLInputElement>(null), customerRef = useRef<HTMLInputElement>(null), payRef = useRef<HTMLInputElement>(null);
   const exRef = useRef<HTMLInputElement>(null), dairyRef = useRef<HTMLInputElement>(null);
+  // ---- a bill for a custom order (/pos?order=<id>) ----
+  const [params, setParams] = useSearchParams(), wanted: string = params.get('order') ?? '', [order, setOrder] = useState<any>(null), taken = useRef('');
+  const [orderAdvance, setOrderAdvance] = useState(0);           // its advance is taken off by itself, as much as there is to pay, until the cashier types another amount
+  const orderQ = useQuery({ queryKey: ['order-to-bill', wanted], queryFn: () => api<any>(`/orders/${wanted}`), enabled: !!wanted && !local, gcTime: 0, staleTime: 0, retry: 1 });
   const canGst = branch?.gstRegistered !== false;               // the server refuses GST in an unregistered branch, also on bills sent later
   const effTax: 'GST' | 'NON_GST' = canGst ? taxMode : 'NON_GST';
   const gst = effTax === 'GST';
@@ -81,7 +91,7 @@ export function PosPage() {
   const offlineSchemes = useQuery({ queryKey: ['local-schemes', customer?._id], queryFn: () => localSchemes(customer!._id), enabled: savedCustomer && local });
   const schemes: SchemeLite[] = useMemo(() => local ? (offlineSchemes.data ?? [])
     : (account.data?.dairy?.schemes ?? []).filter((s: any) => s.canRedeem && s.balancePaise > 0), [local, offlineSchemes.data, account.data]);
-  const advanceBal: number = local ? 0 : account.data?.advance?.balancePaise ?? 0;
+  const advanceBal: number = local ? 0 : order ? order.customerAdvancePaise ?? 0 : account.data?.advance?.balancePaise ?? 0;      // an order brings the balance along: its advance must never be missing because another request is slow
 
   // ---- gold entitlement the customer holds (owner/admin; needs the server, so not offline) ----
   const canGold = hasPermission(role, 'gold.redeem') && !local;
@@ -111,7 +121,7 @@ export function PosPage() {
     if (!s || amt <= 0 || (s.forfeitsBonusIfUsed && !r.confirm)) return [];          // a bonus scheme needs the cashier's tick first
     return [{ schemeId: r.schemeId, amountPaise: amt, ...(s.forfeitsBonusIfUsed && { confirmForfeitBonus: true }) }];
   }), [dairyRows, schemes]);
-  const advanceReq = Math.min(rupeesToPaise(num(advText)), advanceBal);
+  const typedAdvance = Math.min(rupeesToPaise(num(advText)), advanceBal);
   const discountReq = rupeesToPaise(Math.max(0, num(discountText)));
   const usedGrades = useMemo(() => [...new Set(cart.map(gradeOf).filter(Boolean) as string[])], [cart]);
   const rateOverrides = useMemo(() => {
@@ -123,9 +133,9 @@ export function PosPage() {
   const body = useMemo(() => (branch && cart.length ? {
     branchId: branch._id, ...(savedCustomer && { customerId: customer!._id }),
     lines: cart.map(lineBody),
-    ...(exchangesBody.length && { exchanges: exchangesBody }), ...(dairyBody.length && { dairy: dairyBody }), ...(advanceReq > 0 && { advancePaise: advanceReq }), ...(discountReq > 0 && { discountPaise: discountReq }), taxMode: effTax,
+    ...(exchangesBody.length && { exchanges: exchangesBody }), ...(dairyBody.length && { dairy: dairyBody }), ...(typedAdvance > 0 && { advancePaise: typedAdvance }), ...(discountReq > 0 && { discountPaise: discountReq }), taxMode: effTax,
     ...(hasRateEdit && { rateOverrides }), ...(goldBody.length && { gold: goldBody }), ...(loyaltyPts > 0 && { loyaltyPoints: loyaltyPts }), ...(metalFine > 0 && { metalAccountFineMg: metalFine }),
-  } : null), [branch, cart, customer, savedCustomer, exchangesBody, dairyBody, advanceReq, discountReq, effTax, rateOverrides, hasRateEdit, goldBody, loyaltyPts, metalFine]);
+  } : null), [branch, cart, customer, savedCustomer, exchangesBody, dairyBody, typedAdvance, discountReq, effTax, rateOverrides, hasRateEdit, goldBody, loyaltyPts, metalFine]);
 
   // ---- pricing: the server when connected (authoritative); the same rules run on this device when offline ----
   const serverQuote = useQuery({ queryKey: ['pos-quote', body], queryFn: () => api('/pos/quote', { body }), enabled: !!body && !local, retry: false, placeholderData: keepPreviousData });
@@ -153,6 +163,7 @@ export function PosPage() {
 
   const staffMax = role === 'STAFF' && qData?.fullPrice ? staffDiscountAllowed(branch?.staffDiscount, qData.fullPrice) : null;
   const t = body ? qData?.totals : undefined, payable: number = t?.finalPayable ?? 0;
+  const advanceReq = orderAdvance > 0 ? Math.min(orderAdvance, advanceBal, payable) : typedAdvance;
   const advanceUsed = t && advanceReq > 0 ? advanceReq : 0, toCollect = Math.max(payable - advanceUsed, 0);
   const lineMaking = (id: string): number | null => { const l = qData?.lines?.find((x: any) => String(x.productId) === id); return l ? l.making : null; };
   const lineAmount = (id: string) => { const l = qData?.lines?.find((x: any) => String(x.productId) === id); return l ? l.metalValue + l.stoneValue + l.making : null; };
@@ -162,7 +173,8 @@ export function PosPage() {
   const paid = pay.reduce((s, r) => s + paise(r), 0), left = toCollect - paid;
   const canLeaveDue = role !== 'STAFF' && left > 0;
   const huidsOk = cart.every(l => !l.huidRequired || (l.huids?.length ?? 0) === l.qty);
-  const canFinish = !!branch && cart.length > 0 && !!customer && !!t && !qBusy && !qError && huidsOk && (left === 0 || (allowDue && canLeaveDue));
+  const orderBlocked = !!order && local;                       // without the server nobody knows the advance, and the order stays open
+  const canFinish = !orderBlocked && !!branch && cart.length > 0 && !!customer && !!t && !qBusy && !qError && huidsOk && (left === 0 || (allowDue && canLeaveDue));
 
   // ---- cart ----
   const add = (found: SearchItem) => {
@@ -190,9 +202,23 @@ export function PosPage() {
       return c.map(l => (l.productId === i._id ? { ...l, qty: l.qty + 1 } : l));
     });
   };
-  const setQty = (id: string, d: number) => setCart(c => c.flatMap(l => l.productId !== id ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: Math.min(l.qty + d, l.stock), ...(l.newItem && l.huids && { huids: l.huids.slice(0, l.qty + d) }) }]));
+  const setQty = (id: string, d: number) => setCart(c => c.flatMap(l => l.productId !== id || (id === order?._id && l.qty + d <= 0) ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: Math.min(l.qty + d, l.stock), ...(l.newItem && l.huids && { huids: l.huids.slice(0, l.qty + d) }) }]));
   const putTyped = (l: CartLine) => { setCart(c => (c.some(x => x.productId === l.productId) ? c.map(x => (x.productId === l.productId ? l : x)) : [...c, l])); setTyping(null); setNotice(''); };
   const chooseCustomer = (c: CustomerLite | null) => { setCustomer(c); setDairyRows([]); setAdvText(''); setGoldRows([]); setLoyaltyText(''); setMetalText(''); };   // balances belong to one customer
+
+  useEffect(() => {                                           // the order to be billed: its customer, the finished piece and the advance
+    const o = orderQ.data;
+    if (!wanted) { taken.current = ''; return; }
+    if (!o || !branch || taken.current === wanted) return;
+    taken.current = wanted;
+    const no = o.status !== 'READY' ? `${o.orderNo} is not waiting for a bill${o.invoiceNumber ? `: it has bill ${o.invoiceNumber}` : ' yet: press “Ready” in the order first'}.` : o.branchId !== branch._id ? `${o.orderNo} belongs to another branch. Choose that branch first.` : '';
+    if (no) { setNotice(no); setParams({}, { replace: true }); return; }
+    if (customer?._id !== o.customer._id) chooseCustomer({ _id: o.customer._id, name: o.customer.name, mobile: o.customer.mobile });
+    setAdvText(''); setOrderAdvance(o.advancePaise); setOrder(o); setNotice('');
+    setCart(c => [...c.filter(l => l.productId !== o._id), orderLine(o, branch.standardMaking)]);
+  }, [orderQ.data, branch?._id, wanted]);                     // eslint-disable-line react-hooks/exhaustive-deps
+  const others = useQuery({ queryKey: ['orders', 'of-customer', customer?._id, branch?._id], enabled: savedCustomer && !local && !!branch && !order, queryFn: () => api<any>('/orders', { query: { customerId: customer!._id, branchId: branch!._id, status: 'OPEN', limit: 20 } }) });
+  const openOrders: any[] = savedCustomer && !local && !order ? others.data?.items ?? [] : [], readyOrder = openOrders.find(o => o.status === 'READY'), forOrders = openOrders.filter(o => o.advancePaise > 0);
 
   // ---- finish ----
   const viaQueue = local || !!customer?.isNew;              // offline, or a customer made offline: save on the device, the server finishes it
@@ -205,7 +231,7 @@ export function PosPage() {
       const meta = { label: `${customer!.name} · ${cart.length} item${cart.length > 1 ? 's' : ''}`, amountPaise: payable };
       const payload = (provisionalNo: string, offlineAt: string) => buildOfflineSalePayload({
         branchId: branch!._id, customer: customer!, lines, exchanges: exchangesBody, dairy: dairyBody, discountPaise: discountReq, rateOverrides: hasRateEdit ? rateOverrides : undefined,
-        taxMode: effTax, payments, allowDue: due > 0, payablePaise: payable, offlineAt, provisionalNo, printPhotos });
+        taxMode: effTax, payments, allowDue: due > 0, payablePaise: payable, offlineAt, provisionalNo, printPhotos, orderId: order?._id });
       const saveHere = async (offlineAt: string, clientUuid?: string): Promise<Done> => {
         const provisionalNo = await nextProvisionalNo(), showFine = branch!.exchangeDisplay === 'AMOUNT_AND_FINE_WEIGHT';
         const fine = (m: string) => ((qData.exchanges ?? []) as any[]).filter(e => e.metal === m).reduce((s, e) => s + e.fineMg, 0);
@@ -220,7 +246,7 @@ export function PosPage() {
       };
       if (viaQueue) return saveHere(new Date().toISOString());
 
-      const extra = { exchanges: exchangesBody, dairy: dairyBody, advancePaise: advanceReq, discountPaise: discountReq, taxMode: effTax, rateOverrides, gold: goldBody, loyaltyPoints: loyaltyPts, metalAccountFineMg: metalFine, printPhotos };
+      const extra = { exchanges: exchangesBody, dairy: dairyBody, advancePaise: advanceReq, discountPaise: discountReq, taxMode: effTax, rateOverrides, gold: goldBody, loyaltyPoints: loyaltyPts, metalAccountFineMg: metalFine, printPhotos, ...(order && { orderId: order._id }) };
       const timeoutMs = FINISH_TIMEOUT_MS;
       const r = await finishOnce({
         draft, newId, onDraft: setDraft,
@@ -234,7 +260,7 @@ export function PosPage() {
       // No clear answer: the server may have the bill already. Send the same one again from the queue; never make a second.
       return saveHere(r.pricedAt, r.uuid).catch(() => { throw new Error('The connection was lost while the bill was being finished, so it may already be saved. Look for this customer in Bills before making it again.'); });
     },
-    onSuccess: r => setDone(r),
+    onSuccess: r => { setDone(r); if (order) for (const k of ['order', 'orders', 'reminders']) void qc.invalidateQueries({ queryKey: [k] }); },
     onError: e => { working.current = false; if (e instanceof TypeError) setForceLocal(true); },          // nothing is sold yet: the next Finish saves on the device
   });
   const finishNow = () => { if (!canFinish || working.current) return; working.current = true; finish.mutate(); };
@@ -242,17 +268,18 @@ export function PosPage() {
 
   const reset = () => {
     setCart([]); setCustomer(null); setExRows([]); setDairyRows([]); setAdvText(''); setDiscountText(''); setTaxMode(branch?.gstRegistered === false ? 'NON_GST' : 'GST'); setPay(freshPay()); setAllowDue(false); setRateText({}); setGoldRows([]); setLoyaltyText(''); setMetalText('');
+    setOrder(null); setOrderAdvance(0); if (wanted) setParams({}, { replace: true });
     working.current = false; setDraft(null); setDone(null); setNotice(''); finish.reset(); setTimeout(() => searchRef.current?.focus(), 0);
   };
 
   const keys = useMemo(() => ({
     F2: () => searchRef.current?.focus(),
-    F3: () => { chooseCustomer(null); setTimeout(() => customerRef.current?.focus(), 0); },
+    F3: () => { if (order) return; chooseCustomer(null); setTimeout(() => customerRef.current?.focus(), 0); },
     F4: () => { if (!exRows.length) setExRows([newExRow()]); setTimeout(() => exRef.current?.focus(), 0); },
     F5: () => dairyRef.current?.focus(),
     F8: () => payRef.current?.focus(),
     F9: finishNow,
-  }), [canFinish, finish, exRows.length]);
+  }), [canFinish, finish, exRows.length, order]);
   useHotkeys(done || typing ? {} : keys);
   useEffect(() => {                                           // Enter starts the next bill once this one is saved
     if (!done) return;
@@ -287,7 +314,18 @@ export function PosPage() {
 
         {/* the bill */}
         <section className="min-h-0 overflow-y-auto border-b border-line p-4 lg:border-b-0 lg:border-r">
-          <CustomerPicker ref={customerRef} value={customer} onChange={chooseCustomer} offline={local} />
+          {order ? (
+            <div className="rounded border border-gold bg-gold-wash px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="font-medium">{order.customer.name} <span className="font-normal text-muted">{order.customer.mobile}</span></div>
+                <div>Custom order <Link className="underline" to={`/orders?open=${order._id}`}>{order.orderNo}</Link></div></div>
+                <button type="button" className="underline" onClick={() => { if (window.confirm('Leave this bill? The order stays ready.')) reset(); }}>Leave</button></div>
+              <div className="mt-1 text-muted">Told the customer: {order.estimatePaise ? formatINR(order.estimatePaise) : 'no price'} for {itemLine(order.item)}.</div>
+              {!orderBlocked && advanceBal < order.advancePaise && <p className="mt-1 text-warn">{formatINR(order.advancePaise)} was paid for this order, but {advanceBal > 0 ? `only ${formatINR(advanceBal)} is` : 'nothing is'} left in the advance account. The rest was used on another bill or paid back.</p>}
+              {orderBlocked && <p className="mt-1 text-warn">The bill of an order needs the internet, so that its advance is taken off.</p>}
+            </div>) : <CustomerPicker ref={customerRef} value={customer} onChange={chooseCustomer} offline={local} />}
+          {wanted && !order && orderQ.isLoading && <p className="mt-2 text-sm text-muted">Opening the order…</p>}
+          {wanted && !order && orderQ.error && <p className="mt-2 text-sm text-danger" role="alert">{(orderQ.error as Error).message}</p>}
+          {readyOrder && <p className="mt-2 rounded border border-gold bg-gold-wash px-3 py-2 text-sm">{readyOrder.orderNo} ({readyOrder.item.name}) is ready for this customer. <button type="button" className="font-medium underline" onClick={() => setParams({ order: readyOrder._id }, { replace: true })}>Put it on this bill</button></p>}
           <div className="mt-5">
             {cart.length === 0 ? (
               <div className="rounded-lg border border-dashed border-line p-8 text-center text-muted">
@@ -390,8 +428,10 @@ export function PosPage() {
                 </div>
               </section>)}
             {customer && goldLots.length > 0 && <GoldPanel lots={goldLots} rows={goldRows} onChange={setGoldRows} capacityMg={goldCapacityMg} resolved={qData?.gold ?? []} />}
-            {customer && advanceBal > 0 && <AdvancePanel balance={advanceBal} text={advText} onChange={setAdvText} max={payable || advanceBal} />}
+            {customer && advanceBal > 0 && <AdvancePanel balance={advanceBal} text={orderAdvance > 0 ? (advanceReq / 100).toFixed(2) : advText} onChange={t => { setOrderAdvance(0); setAdvText(t); }} max={payable || advanceBal}
+              note={forOrders.length ? `${formatINR(forOrders.reduce((n, o) => n + o.advancePaise, 0))} was paid for ${forOrders.map(o => o.orderNo).join(', ')}, not billed yet.` : undefined} />}
             {customer && local && <p className="text-xs text-muted">Advance balances are not available offline.</p>}
+            {savedCustomer && !local && account.error && !account.data && <p className="text-sm text-warn" role="alert">The {order ? '' : 'advance and '}dairy savings of this customer could not be read. <button type="button" className="underline" onClick={() => void account.refetch()}>Try again</button></p>}
           </div>
         </section>
 

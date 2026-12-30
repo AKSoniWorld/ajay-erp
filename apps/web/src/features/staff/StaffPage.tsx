@@ -6,6 +6,7 @@ import { dateTimeIST } from '@/lib/format';
 import { useBranches, useDebounced } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
+import { MobileField, mobileOk } from '@/components/ui/MobileField';
 import { Modal } from '@/components/ui/Modal';
 
 const ROLE_TEXT: Record<string, string> = { ADMIN: 'Admin', OWNER: 'Owner', STAFF: 'Sales staff' };
@@ -43,7 +44,7 @@ function StaffForm({ user, onClose, onSaved }: { user: any | null; onClose: () =
   const [bids, setBids] = useState<string[]>(user?.branchIds ?? []), [password, setPassword] = useState(''), [active, setActive] = useState(user?.active !== false);
   const toggle = (id: string) => setBids(b => (b.includes(id) ? b.filter(x => x !== id) : [...b, id]));
   const needsBranch = role !== 'ADMIN';
-  const valid = name.trim().length >= 2 && (user || /^[6-9]\d{9}$/.test(mobile)) && (!needsBranch || bids.length > 0) && (user ? password === '' || password.length >= 8 : password.length >= 8);
+  const valid = name.trim().length >= 2 && (user || mobileOk(mobile)) && (!needsBranch || bids.length > 0) && (user ? password === '' || password.length >= 8 : password.length >= 8);
   const save = useMutation({
     mutationFn: () => user
       ? api(`/users/${user._id}`, { method: 'PATCH', body: { name: name.trim(), role, ...(needsBranch && { branchIds: bids }), active, ...(password && { password }) } })
@@ -54,7 +55,7 @@ function StaffForm({ user, onClose, onSaved }: { user: any | null; onClose: () =
     <Modal title={user ? `Edit ${user.name}` : 'Add staff'} onClose={onClose}>
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
         <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} /></Field>
-        <Field label="Mobile number (used to sign in)">{user ? <div className="text-sm">{user.mobile}</div> : <Input inputMode="numeric" maxLength={10} value={mobile} onChange={e => setMobile(e.target.value.replace(/\D/g, ''))} />}</Field>
+        {user ? <Field label="Mobile number (used to sign in)"><div className="text-sm">{user.mobile}</div></Field> : <MobileField label="Mobile number (used to sign in)" value={mobile} onChange={setMobile} />}
         <Field label="Role" hint={role === 'STAFF' ? 'Makes bills and collects instalments; sees only their own bills.' : role === 'OWNER' ? 'Runs a branch: stock, purchases, transfers, credit notes, reports.' : 'Everything, across all branches.'}>
           <select disabled={self} className={inputCls} value={role} onChange={e => setRole(e.target.value)}><option value="STAFF">Sales staff</option><option value="OWNER">Owner (branch)</option><option value="ADMIN">Admin</option></select></Field>
         {needsBranch && (

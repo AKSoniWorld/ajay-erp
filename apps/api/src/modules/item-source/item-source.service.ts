@@ -53,6 +53,7 @@ export class ItemSourceService {
   set(id: string, dto: ItemSourceDto, user: AuthUser) {
     return saveOnce(this.conn, `item-source:${id}`, dto, async session => {
       const { p, sale } = await this.load(id, user, session), before = p.origin;
+      if (before?.kind === 'ORDER') throw new BadRequestException(`This piece was made by ${before.karigar ?? 'a karigar'} for order ${before.orderNo}. Its metal is settled in his account.`);
       await this.takeBack(before, user, session);
       const f = dto.kind === 'NONE' ? null : await this.find(p, sale, dto, user, session);
       const vendor = f?.vendor ?? (before?.kind === 'VENDOR' || before?.vendorToo ? null : p.supplierId ?? null);       // one that came with the earlier answer goes with it

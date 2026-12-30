@@ -3,7 +3,8 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsMongoId, IsObject, IsOptional, IsString, IsUUID,
   Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
-import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, PAN_REGEX, PAY_MODES, PayMode } from '@ajay/shared';
+import { GSTIN_REGEX, PAN_REGEX, PAY_MODES, PayMode } from '@ajay/shared';
+import { Mobile } from '../../../common/dto/mobile';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
 import { cleanPan } from '../../customers/dto/customer.dto';
 import { PaymentDto, QuoteDto } from '../../pos/dto/pos.dto';
@@ -22,7 +23,7 @@ export class PushDto {
 export class ClientTotalsDto { @IsInt() finalPayable: number; }
 export class InlineCustomerDto {
   @IsString() @MinLength(2) name: string;
-  @Matches(INDIAN_MOBILE_REGEX) mobile: string;
+  @Mobile() mobile: string;
   @IsOptional() @IsString() @MaxLength(300) address?: string;
   @IsOptional() @Transform(cleanPan) @Matches(PAN_REGEX, { message: 'PAN must be 5 letters, 4 digits and 1 letter, like ABCDE1234F' }) pan?: string | null;
   @IsOptional() @Transform(cleanPan) @Matches(GSTIN_REGEX, { message: 'A GSTIN has 15 characters, like 20ABCDE1234F1Z5' }) gstin?: string | null;
@@ -37,6 +38,7 @@ export class OfflineSaleDto extends QuoteDto {
   @ValidateNested() @Type(() => ClientTotalsDto) clientTotals: ClientTotalsDto;   // what the customer was charged on the device
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
   @IsOptional() @IsBoolean() printPhotos?: boolean;
+  @IsOptional() @IsMongoId() orderId?: string;                        // the custom order this bill is for
 }
 export class OfflineDairyDto {
   @IsMongoId() schemeId: string;

@@ -84,6 +84,8 @@ export class CreateDraftDto extends QuoteDto {
   @IsOptional() @IsUUID() clientUuid?: string;
   /** Photos of the jewellery on the printed bill. Yes, unless it is switched off for this bill. */
   @IsOptional() @IsBoolean() printPhotos?: boolean;
+  /** The custom order this bill is for. */
+  @IsOptional() @IsMongoId() orderId?: string;
 }
 
 export class UpdateDraftDto {
@@ -103,6 +105,7 @@ export class UpdateDraftDto {
   @IsOptional() @IsIn(['GST', 'NON_GST']) taxMode?: 'GST' | 'NON_GST';
   @IsOptional() @ValidateNested() @Type(() => RateOverrideDto) rateOverrides?: RateOverrideDto;   // {} clears a manual rate
   @IsOptional() @IsBoolean() printPhotos?: boolean;
+  @IsOptional() @IsMongoId() orderId?: string | null;                                              // null: not for an order after all
 }
 
 export class PaymentDto {

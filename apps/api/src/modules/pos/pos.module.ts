@@ -6,6 +6,7 @@ import { Counter, CounterSchema } from '../catalog/counter.schema';
 import { Product, ProductSchema } from '../catalog/product.schema';
 import { CustomersModule } from '../customers/customers.module';
 import { AccountsModule } from '../accounts/accounts.module';
+import { OrdersModule } from '../orders/orders.module';
 import { PrintModule } from '../print/print.module';
 import { DairyModule } from '../dairy/dairy.module';
 import { DiamondModule } from '../diamond/diamond.module';
@@ -27,7 +28,7 @@ import { PosService } from './pos.service';
       { name: Product.name, schema: ProductSchema },
       { name: Counter.name, schema: CounterSchema },
     ]),
-    BranchesModule, CatalogModule, CustomersModule, InventoryModule, RatesModule, ExchangeModule, DairyModule, AccountsModule, MetalModule, DiamondModule, GoldModule, HuidModule, LoyaltyModule, PrintModule,
+    BranchesModule, CatalogModule, CustomersModule, InventoryModule, RatesModule, ExchangeModule, DairyModule, AccountsModule, MetalModule, DiamondModule, GoldModule, HuidModule, LoyaltyModule, OrdersModule, PrintModule,
   ],
   controllers: [PosController],
   providers: [PosService],

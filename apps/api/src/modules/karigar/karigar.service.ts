@@ -73,13 +73,61 @@ export class KarigarService implements OnModuleInit {
   // ---------- jobs ----------
   async createJob(dto: CreateJobDto, user: AuthUser) {
     this.assertBranch(user, dto.branchId); await this.branches.assertAllExist([dto.branchId]);
-    const k = await this.karigars.findById(dto.karigarId).lean();
+    const k = await this.activeKarigar(dto.karigarId);
+    return saveOnce(this.conn, 'karigar-job', dto, session => this.openIn({ karigarId: k._id, branchId: dto.branchId, description: dto.description, dueDate: dto.dueDate }, user, session));
+  }
+  private async activeKarigar(id: string) {
+    const k = await this.karigars.findById(id).lean();
     if (!k || !k.active) throw new BadRequestException('Karigar not found or inactive');
-    return saveOnce(this.conn, 'karigar-job', dto, async session => {
-      const jobNo = await this.numbering.next(dto.branchId, 'KJ', session);
-      const [job] = await this.jobs.create([{ jobNo, karigarId: k._id, branchId: oid(dto.branchId), description: dto.description, dueDate: dto.dueDate, status: 'OPEN', createdBy: oid(user.id) }], { session });
-      return job;
-    });
+    return k;
+  }
+  private async openIn(i: { karigarId: any; branchId: any; description: string; dueDate?: string; orderId?: any; orderNo?: string }, user: AuthUser, session: ClientSession) {
+    const jobNo = await this.numbering.next(String(i.branchId), 'KJ', session);
+    const [job] = await this.jobs.create([{ jobNo, karigarId: i.karigarId, branchId: oid(i.branchId), description: i.description, dueDate: i.dueDate, ...(i.orderId && { orderId: oid(i.orderId), orderNo: i.orderNo }), status: 'OPEN', createdBy: oid(user.id) }], { session });
+    return job;
+  }
+
+  // ---------- jobs of custom orders: always inside the order's own transaction ----------
+  /** The work is given to this karigar. */
+  async openForOrder(o: { _id: any; orderNo: string; branchId: any }, i: { karigarId: string; description: string; dueDate?: string }, user: AuthUser, session: ClientSession) {
+    const k = await this.activeKarigar(i.karigarId);
+    return { job: await this.openIn({ ...i, karigarId: k._id, branchId: o.branchId, orderId: o._id, orderNo: o.orderNo }, user, session), karigar: k.name };
+  }
+  /** The finished piece is back with its labour. It leaves the karigar's stock and waits for its bill; it never becomes stock of the shop. Other goods from this job can come in after it. */
+  async receiveForOrder(jobId: any, i: { metal: 'GOLD' | 'SILVER'; karat?: number; purityPct?: number; netMg: number; labourPaise?: number; note?: string; close?: boolean }, user: AuthUser, session: ClientSession) {
+    const j = await this.openJob(String(jobId), user, session), { purity, fineMg } = this.fineOf(i);
+    await this.apply(j, { kind: 'RECEIPT', metal: i.metal, purityPct: purity, netMg: i.netMg, fineMg: -fineMg, cashPaise: i.labourPaise ?? 0, note: i.note }, user, session);
+    await this.jobs.updateOne({ _id: j._id }, { $set: { pieceBack: true } }, { session });
+    if (i.close) await this.shut(String(jobId), user, session);
+  }
+  /** The piece goes back to the karigar (to be changed, or because its weight was typed wrongly): its weight and its labour are taken back. */
+  async giveBackForOrder(o: { _id: any; orderNo: string; branchId: any }, jobId: any, i: { metal: 'GOLD' | 'SILVER'; karat?: number; purityPct?: number; netMg: number; labourPaise?: number; note?: string }, user: AuthUser, session: ClientSession) {
+    let j: any = await this.jobs.findById(jobId).session(session);
+    if (!j) throw new NotFoundException('Job not found');
+    if (j.status !== 'OPEN') j = await this.openIn({ karigarId: j.karigarId, branchId: o.branchId, description: j.description, orderId: o._id, orderNo: o.orderNo }, user, session);
+    const { purity, fineMg } = this.fineOf(i);
+    await this.apply(j, { kind: 'ISSUE', metal: i.metal, purityPct: purity, netMg: i.netMg, fineMg, cashPaise: -(i.labourPaise ?? 0), note: i.note }, user, session);
+    await this.jobs.updateOne({ _id: j._id }, { $set: { pieceBack: false } }, { session });      // so the job cannot be closed over a piece he has again
+    return j as KarigarJob & { _id: any };
+  }
+  /**
+   * The order does not need this job any more. Nothing was given or everything is back: the job is closed. Otherwise there is metal to
+   * settle: with `keep` the job stays open as an ordinary one, without it nothing is changed and `false` comes back.
+   */
+  async endForOrder(jobId: any, keep: boolean, session: ClientSession): Promise<boolean> {
+    const j = await this.jobs.findById(jobId).session(session);
+    if (!j || j.status !== 'OPEN') return true;
+    const w = jobWastage(j), settled = !j.labourPaise && !w.GOLD.lostFineMg && !w.SILVER.lostFineMg;       // a piece that was ready and went back counts on both sides
+    if (!settled && !keep) return false;
+    await this.jobs.updateOne({ _id: j._id, status: 'OPEN' }, settled ? { $set: { status: 'CLOSED', closedAt: new Date(), wastage: { GOLD: 0, SILVER: 0 } } } : { $unset: { orderId: 1 } }, { session });
+    return settled;
+  }
+  /** The order was corrected: his job says the same. */
+  async renameForOrder(jobId: any, description: string, session: ClientSession) { await this.jobs.updateOne({ _id: jobId, status: 'OPEN' }, { $set: { description } }, { session }); }
+  /** What the order's page shows of its job. */
+  async brief(jobId: any) {
+    const j = await this.jobs.findById(jobId).lean(), k = j && (await this.karigars.findById(j.karigarId).select('mobile').lean());
+    return j && { jobId: String(j._id), jobNo: j.jobNo, status: j.status, dueDate: j.dueDate, openFineMg: jobWastage(j).GOLD.lostFineMg + jobWastage(j).SILVER.lostFineMg, mobile: k?.mobile };
   }
 
   async listJobs(q: JobListQueryDto, user: AuthUser) {
@@ -128,6 +176,7 @@ export class KarigarService implements OnModuleInit {
   async receive(jobId: string, dto: ReceiveGoodsDto, user: AuthUser) {
     return saveOnce(this.conn, `karigar-receive:${jobId}`, dto, async session => {
       const j = await this.openJob(jobId, user, session), { purity, fineMg } = this.fineOf(dto);
+      if (j.orderId && !j.pieceBack) throw new BadRequestException(`${j.jobNo} is for the custom order ${j.orderNo}. Open the order and press “Ready”: the piece is kept for that customer and does not go into stock.`);
       // finished goods always enter the branch's stock (as a combined lot to be itemised): they leave the karigar's stock and appear in the shop's in the same step
       const lot = await this.bulk.createLot({ branchId: String(j.branchId), metal: dto.metal, karat: dto.metal === 'GOLD' ? dto.karat : undefined, purityPct: dto.purityPct, categoryId: dto.categoryId, pieces: dto.pieces, netMg: dto.netMg,
         description: `From karigar job ${j.jobNo}` }, user, session, { kind: 'KARIGAR', karigarId: String(j.karigarId), jobId: String(j._id) }, `Karigar job ${j.jobNo}`);
@@ -160,13 +209,14 @@ export class KarigarService implements OnModuleInit {
   private async getJobTx(id: string, session: ClientSession) { const j = await this.jobs.findById(id).session(session).lean(); return { ...j, summary: jobWastage(j as any) }; }
 
   /** Closes the job and fixes the wastage. */
-  closeJob(jobId: string, user: AuthUser) {
-    return this.conn.transaction(async session => {
-      const j = await this.openJob(jobId, user, session), s = jobWastage(j);
-      const upd = await this.jobs.findOneAndUpdate({ _id: j._id, status: 'OPEN' }, { $set: { status: 'CLOSED', closedAt: new Date(), wastage: { GOLD: s.GOLD.lostFineMg, SILVER: s.SILVER.lostFineMg } } }, { new: true, session });
-      if (!upd) throw new BadRequestException('Job already closed');
-      return { ...upd.toJSON(), summary: s };
-    });
+  closeJob(jobId: string, user: AuthUser) { return this.conn.transaction(session => this.shut(jobId, user, session)); }
+  private async shut(jobId: string, user: AuthUser, session: ClientSession) {
+    const j = await this.openJob(jobId, user, session), s = jobWastage(j);
+    if (j.orderId && !j.pieceBack)
+      throw new BadRequestException(`${j.jobNo} is for the custom order ${j.orderNo}, whose piece is not back yet. Open the order: press “Ready” when it is, or cancel the order.`);
+    const upd = await this.jobs.findOneAndUpdate({ _id: j._id, status: 'OPEN' }, { $set: { status: 'CLOSED', closedAt: new Date(), wastage: { GOLD: s.GOLD.lostFineMg, SILVER: s.SILVER.lostFineMg } } }, { new: true, session });
+    if (!upd) throw new BadRequestException('Job already closed');
+    return { ...upd.toJSON(), summary: s };
   }
 
   /** Labour paid (money out). May be an advance: the karigar balance can go negative. */

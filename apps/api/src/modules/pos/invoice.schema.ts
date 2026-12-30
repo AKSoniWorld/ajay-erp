@@ -43,6 +43,9 @@ export class Invoice {
   @Prop({ type: Types.ObjectId }) dairyLedgerId?: Types.ObjectId;               // Phase 5
   @Prop() remarks?: string;
   @Prop() printPhotos?: boolean;                     // false: this bill is printed without photos
+  /** The custom order this bill is for. Its piece is the line with the order's own id. */
+  @Prop({ type: Types.ObjectId }) orderId?: Types.ObjectId;
+  @Prop() orderNo?: string;
   @Prop() clientUuid?: string;                       // offline idempotency (Phase 10)
   @Prop({ type: Types.ObjectId }) creditNoteOf?: Types.ObjectId;
   /** Credit notes: 1 for the first return of a bill, 2 for the second… Missing on credit notes made before items could be returned one by one. */

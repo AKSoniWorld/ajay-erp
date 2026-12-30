@@ -20,6 +20,7 @@ export function SourceText({ p, name }: { p: any; name: (id: any) => string }) {
   const o = p.origin;
   if (!o) return <span className="text-warn">Not entered</span>;
   if (o.kind === 'VENDOR') return <>Vendor: {p.vendor?.name ?? '—'}{o.purchaseNo && <span className="text-muted"> · {o.purchaseNo}</span>}</>;
+  if (o.kind === 'ORDER') return <>Made by {o.karigar ?? 'a karigar'} for order <Link className="underline" to={`/orders?open=${o.orderId}`}>{o.orderNo}</Link></>;
   if (o.kind === 'BULK') return <>Combined stock {o.lotNo}</>;
   return <>From {name(o.branchId)}{STATE[o.state] && <span className={STATE[o.state][1]}> · {STATE[o.state][0]}</span>}</>;
 }
@@ -66,10 +67,10 @@ export function ItemSource({ product, onChanged }: { product: any; onChanged: ()
           {o.kind !== 'VENDOR' && q.data.vendor && <p className="text-muted">Vendor: {q.data.vendor.name}</p>}
           {o.kind === 'BRANCH' && o.state === 'WAITING' && <p className="text-muted">The stock of {names.name(o.branchId)} goes down by {pieces} when its owner confirms {o.transferNo}.</p>}
           {o.kind === 'BRANCH' && o.state === 'REJECTED' && <p className="text-danger">{names.name(o.branchId)} says it was not its piece{o.note ? `: ${o.note}` : ''}. Choose another source.</p>}
-          <div className="flex flex-wrap gap-2">
+          {o.kind === 'ORDER' ? <p className="text-muted">Its metal left the karigar’s account when it was finished, so there is nothing more to enter.</p> : <div className="flex flex-wrap gap-2">
             {o.transferId && <Button type="button" onClick={() => setOpen(String(o.transferId))}>{o.state === 'WAITING' && mine(String(o.branchId)) ? 'Confirm now' : `Open ${o.transferNo}`}</Button>}
             <Button type="button" onClick={() => { setKind(o.kind); setEditing(true); }}>Change</Button>
-            <Button type="button" variant="ghost" busy={clear.isPending} onClick={() => { if (window.confirm('Take this answer off? What it corrected is put back.')) clear.mutate(); }}>Take off</Button></div>
+            <Button type="button" variant="ghost" busy={clear.isPending} onClick={() => { if (window.confirm('Take this answer off? What it corrected is put back.')) clear.mutate(); }}>Take off</Button></div>}
         </div>)}
 
       {(!o || editing) && (

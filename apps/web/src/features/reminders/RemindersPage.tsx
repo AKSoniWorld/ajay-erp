@@ -11,7 +11,7 @@ import { Modal } from '@/components/ui/Modal';
 import { CustomerPicker } from '@/features/pos/CustomerPicker';
 import type { CustomerLite } from '@/features/pos/types';
 
-const KIND: Record<string, string> = { BIRTHDAY: 'Birthday', ANNIVERSARY: 'Anniversary', DAIRY_DUE: 'Dairy', DUE_PAYMENT: 'Payment due', LOAN_DUE: 'Loan', KARIGAR_JOB: 'Karigar', CUSTOM: 'Note' };
+const KIND: Record<string, string> = { BIRTHDAY: 'Birthday', ANNIVERSARY: 'Anniversary', DAIRY_DUE: 'Dairy', DUE_PAYMENT: 'Payment due', LOAN_DUE: 'Loan', KARIGAR_JOB: 'Karigar', ORDER: 'Custom order', CUSTOM: 'Note' };
 
 /** What needs attention in the next days. Items disappear by themselves once the thing is dealt with. */
 export function RemindersPage() {
@@ -27,7 +27,7 @@ export function RemindersPage() {
   const items: any[] = (q.data?.items ?? []).filter((i: any) => !kind || i.kind === kind);
   return (
     <div className="mx-auto max-w-4xl p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="font-display text-2xl">Reminders</h1><p className="text-sm text-muted">Birthdays, anniversaries, scheme instalments, dues, loans and karigar jobs — and your own notes.</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="font-display text-2xl">Reminders</h1><p className="text-sm text-muted">Birthdays, anniversaries, scheme instalments, dues, loans, karigar jobs and custom orders — and your own notes.</p></div>
         <Button variant="primary" onClick={() => setAdding(true)}>Add a note</Button></div>
       <div className="mt-4 flex flex-wrap gap-3 text-sm text-muted">
         <label>Look ahead<select className={`${inputCls} ml-2`} value={days} onChange={e => setDays(Number(e.target.value))}>{[0, 3, 7, 15, 30].map(d => <option key={d} value={d}>{d === 0 ? 'Today only' : `${d} days`}</option>)}</select></label>
@@ -42,6 +42,7 @@ export function RemindersPage() {
               <div className="mt-1">{i.title}{i.amountPaise ? ` — ${formatINR(i.amountPaise)}` : ''}</div>
               <div className={`text-xs ${i.overdue ? 'text-danger' : 'text-muted'}`}>{i.daysAway === 0 ? 'Today' : i.daysAway < 0 ? `${-i.daysAway} day${i.daysAway === -1 ? '' : 's'} ago` : `In ${i.daysAway} day${i.daysAway === 1 ? '' : 's'}`} · {i.dueDate}</div></div>
             <div className="flex gap-2">{canSend && i.canMessage && i.kind !== 'CUSTOM' && <Button onClick={() => send.mutate(i)} busy={send.isPending && send.variables?.key === i.key}>Send SMS</Button>}
+              {i.kind === 'ORDER' && <Link className="rounded border border-line bg-paper px-4 py-2 text-sm hover:border-gold" to={`/orders?open=${i.ref.orderId}`}>Open the order</Link>}
               {i.kind === 'CUSTOM' && <Button onClick={() => done.mutate(i.ref.reminderId)}>Done</Button>}</div>
           </li>))}
         {q.data && items.length === 0 && <li className="p-8 text-center text-muted">Nothing needs attention. 🎉</li>}

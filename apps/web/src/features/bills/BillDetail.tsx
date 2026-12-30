@@ -44,6 +44,7 @@ export function BillDetail() {
         <div>
           <h1 className="font-display text-2xl">{b.number ?? 'Draft bill'}</h1>
           <p className="text-sm text-muted"><span className={statusColor(b)}>{statusText(b)}</span> · {branches?.find((x: any) => x._id === b.branchId)?.name} · {dateTimeIST(b.finalizedAt ?? b.createdAt)}{b.taxMode === 'NON_GST' ? ' · bill of supply (no GST)' : ''}</p>
+          {b.orderId && b.orderNo && <p className="text-sm text-muted">For the custom order <Link className="underline" to={`/orders?open=${b.orderId}`}>{b.orderNo}</Link></p>}
           {v?.document?.againstInvoice && <p className="text-sm text-muted">Against bill {v.document.againstInvoice}{v.document.reason ? ` — ${v.document.reason}` : ''}</p>}
         </div>
         <div className="flex flex-wrap gap-2">

@@ -1,6 +1,6 @@
 import type { Permission, Role } from '@ajay/shared';
 import { hasPermission } from '@ajay/shared';
-import { ArrowLeftRight, BadgePercent, BarChart3, BellRing, BookOpen, Boxes, Building2, Coins, FileText, Gem, Hammer, HardDrive, Landmark, LayoutDashboard, MessageSquare, PiggyBank, QrCode, Receipt, RefreshCw, ScrollText, Star, Tags, Truck, UserCog, Users } from 'lucide-react';
+import { ArrowLeftRight, BadgePercent, BarChart3, BellRing, BookOpen, Boxes, Building2, ClipboardList, Coins, FileText, Gem, Hammer, HardDrive, Landmark, LayoutDashboard, MessageSquare, PiggyBank, QrCode, Receipt, RefreshCw, ScrollText, Star, Tags, Truck, UserCog, Users } from 'lucide-react';
 //import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -22,6 +22,7 @@ export const NAV: NavGroup[] = [
   { title: 'Sell', items: [
     { to: '/pos', label: 'New bill', icon: Receipt, perm: 'invoice.create', hint: 'F1' },
     { to: '/invoices', label: 'Bills', icon: FileText, perm: 'invoice.create' },
+    { to: '/orders', label: 'Custom orders', icon: ClipboardList, perm: 'invoice.create' },
     { to: '/customers', label: 'Customers', icon: Users, perm: 'invoice.create' },
     { to: '/dairy', label: 'Dairy savings', icon: PiggyBank, perm: 'dairy.collect' },
     { to: '/gold', label: 'Gold entitlements', icon: Coins, perm: 'gold.convert' },

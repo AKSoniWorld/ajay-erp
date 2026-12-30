@@ -19,7 +19,7 @@ export async function once<T>(requestId: string | undefined, find: (requestId: s
 /** One row per request id: what was asked for, and the answer that was given. */
 export const ONCE_COLLECTION = 'once_entries';
 type Saved<T> = T & { savedEarlierAt?: Date };
-const NUMBERS = ['voucherNo', 'loanNo', 'number', 'jobNo', 'transferNo', 'schemeNo', 'sku'];
+const NUMBERS = ['voucherNo', 'loanNo', 'number', 'orderNo', 'jobNo', 'transferNo', 'schemeNo', 'sku'];
 const numberOf = (a: any): string | undefined => { const from = { ...a?.entry, ...a }; return from[NUMBERS.find(k => from[k]) ?? '']; };
 
 /**

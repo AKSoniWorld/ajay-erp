@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import * as QRCode from 'qrcode';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
-import { codePrefix, Group, Metal, NewItem, productOfNewItem } from '@ajay/shared';
+import { codePrefix, GOLD_PURITY, Group, Metal, NewItem, productOfNewItem } from '@ajay/shared';
 import { escapeRegex } from '../../common/dto/page-query.dto';
 import { deletePhoto, detectImage, savePhoto } from '../../common/utils/images';
 import { saveOnce } from '../../common/utils/once';
@@ -77,6 +77,11 @@ export class ProductsService {
     return created;
   }
 
+  /** The piece of a custom order, right after it came into the books with its bill: where it came from is known. */
+  async madeToOrder(id: string, o: { orderId: any; orderNo: string; karigar?: string }, actorId: string, session: ClientSession) {
+    await this.model.updateOne({ _id: id }, { $set: { origin: { kind: 'ORDER', ...o, by: actorId, at: new Date() } } }, { session });
+  }
+
   /** The vendor of a product is optional; when there is one he must be on the list of suppliers. */
   private async assertVendor(id?: string | null) {
     if (id && !(await this.suppliers.exists({ _id: id }))) throw new BadRequestException('Unknown vendor');
@@ -98,7 +103,7 @@ export class ProductsService {
     let purityPct = dto.purityPct;
     if (dto.metal === 'GOLD') {
       if (!karat) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
-      purityPct ??= karat === 22 ? 91.6 : karat === 18 ? 75 : 100;   // 24K = 100%, 22K = 91.6%, 18K = 75%
+      purityPct ??= GOLD_PURITY[karat];
     } else if (purityPct === undefined) throw new BadRequestException('purityPct is required for silver and diamond');
     const group = dto.group ?? (await this.categories.onlyGroup(dto.categoryId, dto.metal));
     const sku = (dto.sku ?? (await this.nextCode(dto.metal, group, dto.categoryId, session))).toUpperCase();
@@ -149,16 +154,25 @@ export class ProductsService {
 
   async update(id: string, dto: UpdateProductDto) {
     const cur = await this.findOne(id);
-    const { sku: _ignored, ...rest } = dto; // SKU and QR are immutable
+    const { sku: _ignored, ...rest } = dto, metal = rest.metal ?? cur.metal, karat = rest.karat ?? cur.karat; // SKU and QR are immutable
     const gross = rest.grossMg ?? cur.grossMg, net = rest.netMg ?? cur.netMg;
     if (net > gross) throw new BadRequestException('netMg cannot exceed grossMg');
-    if ((rest.metal ?? cur.metal) === 'GOLD' && !(rest.karat ?? cur.karat)) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
+    if (metal === 'GOLD') {
+      if (!karat) throw new BadRequestException('karat (24, 22 or 18) is required for gold');
+      // The purity goes with the karat: the fine weight in stock and for vendors is worked out from it. Until December 2026 a corrected karat
+      // left the old purity behind, so the purity of another karat is put right as well.
+      if (rest.purityPct === undefined && (cur.metal !== 'GOLD' || karat !== cur.karat || Object.values(GOLD_PURITY).includes(cur.purityPct))) rest.purityPct = GOLD_PURITY[karat];
+    } else {
+      if (cur.metal === 'GOLD' && rest.purityPct === undefined) throw new BadRequestException('purityPct is required for silver and diamond');
+      delete rest.karat;                                       // only gold has one: bills would print it for silver too
+    }
+    if (rest.shortName !== undefined && !rest.shortName?.trim()) rest.shortName = (rest.name ?? cur.name).slice(0, 16);      // left empty: the start of the name, as for a new product
     if (rest.categoryId || rest.subcategoryId) {
       const sub = rest.subcategoryId !== undefined ? rest.subcategoryId : cur.subcategoryId ? String(cur.subcategoryId) : undefined;
       await this.categories.assertPair(rest.categoryId ?? String(cur.categoryId), sub ?? undefined);
     }
     await this.assertVendor(rest.supplierId);
-    return this.model.findByIdAndUpdate(id, { $set: rest }, { new: true });
+    return this.model.findByIdAndUpdate(id, { $set: rest, ...(metal !== 'GOLD' && cur.karat && { $unset: { karat: 1 } }) }, { new: true });
   }
 
   // ---------------- items without a making charge ----------------

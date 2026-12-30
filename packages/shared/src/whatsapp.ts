@@ -17,6 +17,9 @@ const rupees = (paise: number) => `Rs. ${(Math.abs(paise) / 100).toLocaleString(
 export function billMessage(o: { name?: string; billNo?: string; payablePaise: number; shop?: string }): string {
   return `Dear ${o.name || 'Customer'}, thank you for shopping at ${o.shop ?? DEFAULT_SHOP_NAME}. Your bill ${o.billNo ?? ''} for ${rupees(o.payablePaise)} is ready. Your bill is attached.`.replace(/\s+/g, ' ').replace(' .', '.');
 }
+export function orderReadyMessage(o: { name?: string; orderNo: string; item: string; shop?: string }): string {
+  return `Dear ${o.name || 'Customer'}, your order ${o.orderNo} (${o.item}) is ready at ${o.shop ?? DEFAULT_SHOP_NAME}. Please visit us to collect it. Thank you.`;
+}
 export function dueMessage(o: { name?: string; duePaise: number; shop?: string }): string {
   return `Dear ${o.name || 'Customer'}, ${rupees(o.duePaise)} is pending at ${o.shop ?? DEFAULT_SHOP_NAME}. Kindly pay at your earliest convenience. Thank you.`;
 }

@@ -14,7 +14,7 @@ These are the decisions you gave while specifying the system, as the code applie
 - Rate history is never overwritten. A change of more than 10% from the last rate needs an extra confirmation (typing mistakes). A bill made offline is priced with the rate that was in force when it was made.
 
 ## 3. Pricing a sale
-- Metal value = **net weight × the rate of the piece's grade**. Gold uses its karat's rate (24K 100%, 22K 91.6%, 18K 75%); silver uses the silver rate.
+- Metal value = **net weight × the rate of the piece's grade**. Gold uses its karat's rate (24K 100%, 22K 91.6%, 18K 75%); silver uses the silver rate. When the karat of a product is corrected, its purity follows, because fine weights are worked out from it.
 - Making charge on net weight: **₹ per gram**, a **flat ₹ amount per piece**, or a **% of the metal value**.
 - **Standard making charge** (December 2026): set per branch and metal by the admin (any branch, or all at once) or by that branch's owner. It counts for every product without the tick *Custom making charge* (`customMaking: false`), at the branch that makes the bill, on the web, on the phone and without internet. A product from before the tick existed counts as having its own. A change counts at once for new bills; a finished bill keeps the charge it was made with. A bill made without internet with an older standard charge is treated like one with an older rate (Sync review). For the staff discount limit, the standard charge is the item's own.
 - Stone / diamond value is added as entered.
@@ -56,6 +56,8 @@ These are the decisions you gave while specifying the system, as the code applie
 
 ## 7. Customer accounts (kept separately)
 **Advance** (money we hold), **Due** (money they owe), **Dairy**, **Purchases** (net of returns) and **Old metal** (internal). A due arises only when an Owner or the Admin allows a bill to be part-paid; sales staff cannot leave a due. Each receipt is numbered. Only the Admin can correct or write off a balance.
+
+**Mobile numbers** follow one rule everywhere (customers, staff, vendors, karigars, WhatsApp number of a branch, sign-in; web panel, app and server): 10 digits that start with 6, 7, 8 or 9. A number typed or pasted with +91, 0, spaces or dashes is cleaned first. A number belongs to one customer only; the message says whose it is.
 
 ## 8. No cash limit
 The system sets no limit on cash received from a customer, and shows no warning for large amounts. *(Decided by the shop after talking to its CA, December 2026.)* Only a cash **loan** of ₹20,000 or more asks for a confirmation (see Loans).
@@ -106,6 +108,7 @@ NO METAL prices, making charges, costs or exact quantities ever leave the server
 13. **Loans:** photos, interest in ₹, fuller pledge slip, a slip for every collection (see *Loans against jewellery*).
 14. **Vendor** on each product, optional (section 9), and the **source** of items typed on a bill (section 4).
 15. **Transfers** between branch owners: one sends, the other accepts or rejects (section 10).
+16. **Custom orders** and one rule for **mobile numbers**: built (see *Custom orders* and section 7).
 
 ## Making charge, metal rate on the bill, branch rates
 
@@ -146,6 +149,18 @@ Two separate transaction types, one result: a **gold entitlement** (a lot of 22K
 - **Karigar job work** (owner/admin): metal is issued to a karigar for a job (optionally out of raw metal stock), finished goods are received with the labour charge (optionally into a combined stock lot), unused metal is returned, labour is paid. Everything is in fine weight; when a job is closed the wastage (given − goods back − returned) is fixed.
 - **SMS**: customers' birthday/anniversary greetings go out automatically at 09:00 IST (once per customer per year); reminders about dairy instalments, dues and loans are sent by the owner from the Reminders page. Opted-out customers and invalid numbers are recorded as "not sent". With no gateway configured, messages are queued and shown but not sent.
 - **Reminders** are worked out from live records and disappear when dealt with; only hand-written notes are stored.
+
+### Custom orders
+Jewellery made for one customer: **New → With karigar → Ready → Billed**, or **Cancelled**. Money, metal and stock stay in the books that exist already; the order only joins them.
+- **The order**: customer, what is to be made, gold (karat) or silver (purity), pieces, estimated weight and cost, delivery date, remark, up to 8 photos of sample designs. Everybody who sells can take one, for his branch. Number `PREFIX-CO-FY-000001`. Estimates bind nobody.
+- **Advance**: it is the customer's ordinary advance (own receipt number, day book, cash report) with the order's number in the note. More can be added until the order is billed or cancelled. When the customer is chosen for another bill, the till says how much of his advance was paid for an order.
+- **Karigar** (owner, admin): giving him the order opens a karigar job for it. Metal is given and returned on that job as always. Another karigar can take over only while the first has no metal and no labour open.
+- **Ready** (owner, admin): the real weight leaves the karigar's metal account and his labour is added to what we owe him, in the same step. The piece does **not** become stock: it waits for its customer, and the page shows it under *Ready*. *Receive goods* and *Close the job* are therefore refused on the job of an order while the karigar has its piece, also when it went back to him. *Needs a change* gives the piece back: its weight and labour are taken back and entered again later. An order that no karigar made can be marked ready by the counter, without labour.
+- **The bill** is a normal bill: the real weight, the rate of the day, the branch's standard making charge (all can be changed as on any bill), GST, returns. The advance is taken off by itself, up to what is payable; what is left stays the customer's advance. If a part of it was used elsewhere or paid back, the till says so. The bill names the order, and finishing it closes the order in the same transaction, so an order is billed once. It needs a connection. A bill for the order must have its piece on it and be for the same customer.
+- **Where the piece came from** is known when a karigar made it, so the owner is not asked for the source as with other items typed on a bill. Without a karigar he is.
+- **Cancelling** (owner, admin): the advance stays in the customer's account, for another bill or to be paid back there. A job without open metal is closed; otherwise it stays open as an ordinary job. A finished piece goes into combined stock.
+- **Papers**: a slip for the customer (order, estimate, advance, day) and one for the karigar with the designs, without price and customer. What the karigar earns is shown to owner and admin only.
+- **Reminders** list open orders from 7 days before the delivery date.
 
 ### SMS gateway settings (environment)
 `SMS_PROVIDER=HTTP` and `SMS_GATEWAY_URL` (placeholders `{{to}} {{message}} {{templateId}} {{sender}}`), `SMS_GATEWAY_METHOD`, `SMS_GATEWAY_HEADERS` (JSON), `SMS_GATEWAY_BODY`, `SMS_GATEWAY_CONTENT_TYPE`, `SMS_SENDER_ID`, `SMS_SUCCESS_REGEX`. `SMS_PROVIDER=CONSOLE` only logs (development). Other: `SHOP_NAME`, `SCHEDULER_ENABLED`, `LOAN_MAX_LTV_PCT`, `LOAN_CASH_LIMIT_PAISE`.

@@ -64,6 +64,7 @@ tidy() {   # only called after a GOOD backup: drop old sets, but always keep the
 
 run_once() {
   mkdir -p "$BACKUP_DIR" || { echo "[backup] cannot create $BACKUP_DIR" >&2; return 1; }
+  find "$BACKUP_DIR" -maxdepth 1 -name '.work-*' -mmin +720 -exec rm -rf {} + 2>/dev/null          # left behind when the server was switched off in the middle of a backup
   stamp=$(date +%F-%H%M%S); work="$BACKUP_DIR/.work-$stamp"; mkdir -p "$work" || return 1
   echo "[backup] $(now) starting"
 

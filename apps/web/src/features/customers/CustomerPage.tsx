@@ -1,7 +1,7 @@
 import { hasPermission } from '@ajay/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { openPdf } from '@/lib/files';
@@ -29,7 +29,7 @@ const Tile = ({ label, children, sub }: { label: string; children: React.ReactNo
   <div className="rounded-lg border border-line bg-paper p-4"><div className="text-sm text-muted">{label}</div><div className="mt-1 text-2xl font-semibold">{children}</div>{sub && <div className="mt-1 text-xs text-muted">{sub}</div>}</div>);
 
 export function CustomerPage() {
-  const { id } = useParams(), role = useAuth(s => s.user!.role), qc = useQueryClient();
+  const { id } = useParams(), nav = useNavigate(), role = useAuth(s => s.user!.role), qc = useQueryClient();
   const internal = role !== 'STAFF', canGoldLock = hasPermission(role, 'gold.convert'), canVoid = hasPermission(role, 'invoice.void'), isAdmin = role === 'ADMIN';
   const [tab, setTab] = useState<Tab>('ADVANCE'), [page, setPage] = useState(1), [dlg, setDlg] = useState<null | 'advance' | 'due' | 'refund' | 'adjust' | 'edit' | 'gold' | 'sms' | 'wa'>(null);
   const customer = useQuery({ queryKey: ['customer', id], queryFn: () => api(`/customers/${id}`) });
@@ -56,6 +56,7 @@ export function CustomerPage() {
           {(a?.due.balancePaise ?? 0) > 0 && <Button variant="primary" onClick={() => setDlg('due')}>Collect dues</Button>}
           {canVoid && (a?.advance.balancePaise ?? 0) > 0 && <Button onClick={() => setDlg('refund')}>Refund advance</Button>}
           {isAdmin && <Button onClick={() => setDlg('adjust')}>Correct a balance</Button>}
+          <Button onClick={() => nav(`/orders?find=${c?.mobile ?? ''}`)}>Custom orders</Button>
           <Button variant="ghost" onClick={() => setDlg('edit')}>Edit</Button>
         </div>
       </div>

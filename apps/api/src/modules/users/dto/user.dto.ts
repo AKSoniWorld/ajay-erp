@@ -1,10 +1,11 @@
 import { OmitType, PartialType } from '@nestjs/mapped-types';
-import { ArrayUnique, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from 'class-validator';
-import { INDIAN_MOBILE_REGEX, ROLES, Role } from '@ajay/shared';
+import { ArrayUnique, IsArray, IsBoolean, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { ROLES, Role } from '@ajay/shared';
+import { Mobile } from '../../../common/dto/mobile';
 
 export class CreateUserDto {
   @IsString() @MinLength(2) name: string;
-  @Matches(INDIAN_MOBILE_REGEX, { message: 'mobile must be a valid 10-digit Indian number' }) mobile: string;
+  @Mobile() mobile: string;
   @IsString() @MinLength(8) password: string;
   @IsIn(ROLES as unknown as string[]) role: Role;
   @IsOptional() @IsArray() @ArrayUnique() @IsString({ each: true }) branchIds?: string[];

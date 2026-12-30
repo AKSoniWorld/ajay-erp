@@ -14,7 +14,7 @@ beforeAll(async () => {
 const A = new Types.ObjectId(), B = new Types.ObjectId().toHexString();
 const owner: AuthUser = { id: new Types.ObjectId().toHexString(), name: 'Owner', role: 'OWNER', branchIds: [String(A)] };
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-let reminders: Fake, customers: Fake, schemes: Fake, accounts: Fake, ledger: Fake, enq: any[], svc: any, today: string, anita: any;
+let reminders: Fake, customers: Fake, schemes: Fake, accounts: Fake, ledger: Fake, enq: any[], svc: any, today: string, anita: any, dueOrders: any[];
 beforeEach(async () => {
   today = istDay(); reminders = new Fake(); customers = new Fake(); schemes = new Fake(); accounts = new Fake(); ledger = new Fake(); (ledger as any).aggregate = async () => []; enq = [];
   anita = (await customers.create([{ name: 'Anita', mobile: '9876543210' }]))[0];
@@ -22,8 +22,9 @@ beforeEach(async () => {
     customersWithDateOn: async (field: string, day: string) => customers.docs.filter(c => c[field]?.slice(5) === day.slice(5)),
     enqueue: async (i: any) => { enq.push(i); return { status: 'QUEUED', ...i }; }, dispatch: async () => ({}), list: async () => ({ items: [] }),
   };
-  const loans: any = { dueRows: async () => [] }, karigars: any = { overdueJobs: async () => [] };
-  svc = new RemindersService(reminders as any, customers as any, schemes as any, accounts as any, ledger as any, loans, karigars, messaging);
+  const loans: any = { dueRows: async () => [] }, karigars: any = { overdueJobs: async () => [] }, orders: any = { dueRows: async () => dueOrders };
+  dueOrders = [];
+  svc = new RemindersService(reminders as any, customers as any, schemes as any, accounts as any, ledger as any, loans, karigars, messaging, orders);
 });
 /** How many instalments a scheme started ~100 days ago has missed today (depends on the calendar day, so ask the engine). */
 const missedNow = (s: any) => dairyStatusFromPaid({ start: s.startDate, monthly: s.monthlyPaise, durationMonths: s.durationMonths, type: s.schemeType, bonusInstallments: s.bonusInstallments }, s.paidPaise).missed;
@@ -36,6 +37,10 @@ describe('what needs attention', () => {
     expect(r.items.map((i: any) => [i.kind, i.daysAway])).toEqual([['BIRTHDAY', 0], ['ANNIVERSARY', 3]]);
     expect(r.items[0]).toMatchObject({ customerName: 'Anita', mobile: '9876543210', canMessage: true, title: 'Birthday today' });
     expect((await svc.list(owner, { days: 2 })).items.map((i: any) => i.kind)).toEqual(['BIRTHDAY']);          // anniversary is outside the window
+  });
+  it('custom orders that have to be handed over', async () => {
+    dueOrders = [{ orderId: 'o1', customerId: String(anita._id), dueDate: addDays(today, -1), title: 'Order CO-1, Ring: with Ramesh' }];
+    expect((await svc.list(owner, {})).items).toMatchObject([{ kind: 'ORDER', key: 'ORDER:o1', title: 'Order CO-1, Ring: with Ramesh', customerName: 'Anita', overdue: true, canMessage: false, ref: { orderId: 'o1' } }]);
   });
   it('an opted-out customer is shown but cannot be messaged', async () => {
     anita.dob = `1990-${today.slice(5)}`; anita.smsOptOut = true;

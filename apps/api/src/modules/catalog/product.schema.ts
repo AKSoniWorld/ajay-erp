@@ -5,12 +5,14 @@ import { GROUPS, Group } from '@ajay/shared';
 /**
  * VENDOR: bought (the vendor is in `supplierId`; `purchaseId` when the purchase was entered with it).
  * BRANCH: came from another branch. With `transferId` that branch is asked to confirm, and its stock goes down then; without, it is only noted.
+ * ORDER: made by a karigar for a custom order; its metal left his account when it was finished. Nothing is left to say about it.
  * BULK: one of the pieces of a combined stock lot; pieces and weight were taken out of the lot.
  */
 export interface ItemOrigin {
-  kind: 'VENDOR' | 'BRANCH' | 'BULK';
+  kind: 'VENDOR' | 'BRANCH' | 'BULK' | 'ORDER';
   purchaseId?: Types.ObjectId; purchaseNo?: string;
   branchId?: Types.ObjectId; productId?: Types.ObjectId; sku?: string; transferId?: Types.ObjectId; transferNo?: string; state?: 'WAITING' | 'CONFIRMED' | 'REJECTED' | 'NOTED'; note?: string;
+  orderId?: Types.ObjectId; orderNo?: string; karigar?: string;
   lotId?: Types.ObjectId; lotNo?: string; opId?: string;
   vendorToo?: boolean;                       // the vendor of the lot or of the other branch's item was taken over
   by?: string; at?: Date;

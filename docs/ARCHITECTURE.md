@@ -20,6 +20,7 @@
 - **rates**: metal, ratePerGramPaise, setBy, at (admin only, every change audited)
 - **dairySchemes / dairyPayments / dairyLedger**: per dairy.engine; ledger debits link invoiceId
 - **customers, suppliers, purchases, supplierPayments, transfers** (IN_TRANSIT→RECEIVED / REJECTED / CANCELLED)
+- **custom_orders**: orderNo(unique), branchId, customerId, item, estimate, deliveryDate, designs[], status, advances[] (receipts; the money is in the customer's account), karigar job, finished weight, invoiceId, history[]
 - **auditLogs**: actor, action, entity, before, after, ip, at (append-only)
 
 ## Key rules
@@ -43,6 +44,7 @@ All twelve build phases are written (see `docs/AI_BUILD_SPEC.md` §18). **Nothin
 | catalog, inventory, transfers | products (+ tags), stock, transfers |
 | rates | rates |
 | pos, exchange, numbering, print | pos, bills |
+| orders, karigar | orders, karigar |
 | customers, accounts, dairy | customers, dairy |
 | suppliers (+ purchases) | suppliers |
 | reports (+ head-office dashboard) | reports, home |

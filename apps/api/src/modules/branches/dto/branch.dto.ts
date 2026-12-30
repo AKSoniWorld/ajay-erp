@@ -1,7 +1,8 @@
 import { OmitType, PartialType } from '@nestjs/mapped-types';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
-import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, MakingType, PAPERS, Paper, UPI_ID_REGEX } from '@ajay/shared';
+import { GSTIN_REGEX, MakingType, PAPERS, Paper, UPI_ID_REGEX } from '@ajay/shared';
+import { OptionalMobile } from '../../../common/dto/mobile';
 
 export class PrinterDto {
   @IsIn(['40x25', '50x25']) tagSize: '40x25' | '50x25';
@@ -17,7 +18,7 @@ export class CreateBranchDto {
   @IsOptional() @Matches(GSTIN_REGEX) gstin?: string;
   @IsOptional() @IsString() state?: string;
   @Matches(/^[A-Za-z0-9]{2,6}$/) invoicePrefix: string;
-  @IsOptional() @Matches(INDIAN_MOBILE_REGEX) whatsappNumber?: string;
+  @OptionalMobile() whatsappNumber?: string;
   @IsOptional() @IsIn(['AMOUNT', 'AMOUNT_AND_FINE_WEIGHT']) exchangeDisplay?: 'AMOUNT' | 'AMOUNT_AND_FINE_WEIGHT';
   @IsOptional() @IsIn(PAPERS as unknown as string[]) invoicePaper?: Paper;
   @IsOptional() @IsIn(PAPERS as unknown as string[]) receiptPaper?: Paper;

@@ -77,6 +77,15 @@ describe('receipt document', () => {
       branch: { name: 'Main' }, customer: { name: 'Anita' }, rows: [['Payment mode', 'UPI']], amountPaise: 2_000_000 }, o));
     expect(t).toContain('RNC1-AR-2627-000001'); expect(t).toContain('Rs. 20,000.00'); expect(t).toContain('Rupees Twenty Thousand Only');
   });
+  it('a paper that is not about money has no amount, and says what its number is', () => {
+    for (const paper of ['A5', '80MM'] as const) {
+      const t = text(buildReceiptDoc({ title: 'WORK FOR KARIGAR', receiptNo: 'RNC1-KJ-2627-000001', numberLabel: 'Job no', date: new Date(), branch: { name: 'Main' }, customer: { name: 'Ramesh' }, partyLabel: 'Karigar', rows: [['To be made', 'Ring']] }, { ...o, paper }));
+      expect(t).toContain('Job no: RNC1-KJ-2627-000001'); expect(t).toContain('Karigar: Ramesh'); expect(t).not.toMatch(/Amount|Rupees|Receipt no|NaN/);
+    }
+  });
+  it('the bill of a custom order names the order', () => {
+    for (const paper of ['A4', '80MM'] as const) { const v: any = view(); v.document.orderNo = 'RNC1-CO-2627-000003'; expect(text(buildInvoiceDoc(v, { ...o, paper }))).toContain('Order no: RNC1-CO-2627-000003'); expect(text(buildInvoiceDoc(view(), { ...o, paper }))).not.toContain('Order no'); }
+  });
 });
 
 describe('paper size (A4 / A5)', () => {

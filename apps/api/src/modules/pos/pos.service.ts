@@ -25,6 +25,7 @@ import { DiamondService } from '../diamond/diamond.service';
 import { HuidService } from '../huid/huid.service';
 import { TemplatesService } from '../print/templates.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
+import { OrdersService } from '../orders/orders.service';
 import { MetalService } from '../metal/metal.service';
 import { GoldUseDto } from '../gold/dto/gold.dto';
 import { ExchangeService } from '../exchange/exchange.service';
@@ -72,6 +73,7 @@ export class PosService implements OnModuleInit {
     private rates: RatesService, private inventory: InventoryService, private branches: BranchesService,
     private customers: CustomersService, private productsSvc: ProductsService, private exchange: ExchangeService,
     private dairy: DairyService, private accounts: AccountsService, private pdf: PdfService, private gold: GoldService, private loyalty: LoyaltyService, private huid: HuidService, private templates: TemplatesService, private diamond: DiamondService, private metal: MetalService,
+    private orders: OrdersService,
   ) {}
 
   // ---------------- access ----------------
@@ -290,6 +292,7 @@ export class PosService implements OnModuleInit {
       if (existing) { this.assertAccess(user, existing); return existing; } // idempotent retry
     }
     if (dto.customerId) await this.customers.findOne(dto.customerId);
+    const order = dto.orderId && !opts.offline ? await this.orders.forBill(dto.orderId, dto) : null;
     const taxMode = dto.taxMode ?? await this.taxModeFor(dto.branchId);
     await this.assertTaxModeAllowed(dto.branchId, taxMode);
     this.assertCanEditRate(user, dto.rateOverrides as any); this.assertCanUseGold(user, dto.gold); this.assertCanUseMetal(user, dto.metalAccountFineMg);
@@ -300,6 +303,7 @@ export class PosService implements OnModuleInit {
       ...(opts.offline && { offline: true, provisionalNo: opts.offline.provisionalNo, deviceId: opts.offline.deviceId }),
       branchId: new Types.ObjectId(dto.branchId), customerId: dto.customerId && new Types.ObjectId(dto.customerId),
       ...b, ...(Object.keys(b.rateOverrides).length && { rateOverrideBy: new Types.ObjectId(user.id) }), taxMode, remarks: dto.remarks, ...(dto.printPhotos === false && { printPhotos: false }), clientUuid: dto.clientUuid, createdBy: new Types.ObjectId(user.id),
+      ...(dto.orderId && { orderId: new Types.ObjectId(dto.orderId), orderNo: order?.orderNo }),
     } as any);
   }
 
@@ -339,6 +343,10 @@ export class PosService implements OnModuleInit {
       if (dto.exchanges !== undefined && inv.exchanges?.length)
         push = { exchangeEdits: { at: new Date(), by: user.id, before: inv.exchanges } };
     }
+    if (dto.orderId) {
+      const order = await this.orders.forBill(dto.orderId, { branchId: inv.branchId, customerId: set.customerId ?? inv.customerId, lines: (set.lines as any[]) ?? inv.lines });
+      Object.assign(set, { orderId: order._id, orderNo: order.orderNo });
+    } else if (dto.orderId === null && inv.orderId) Object.assign(set, { orderId: null, orderNo: null });
     if (!Object.keys(set).length && !push) return inv;
     const upd = await this.model.findOneAndUpdate({ _id: id, status: 'DRAFT' },
       { ...(Object.keys(set).length && { $set: set }), ...(push && { $push: push }) } as any, { new: true });
@@ -379,6 +387,7 @@ export class PosService implements OnModuleInit {
       if (inv.status === 'FINAL') return inv; // safe retry
       if (inv.status !== 'DRAFT') throw new ConflictException('Invoice is cancelled');
       if (!inv.customerId) throw new BadRequestException('Customer is required before finalizing');
+      if (inv.orderId) await this.orders.forBill(String(inv.orderId), inv);                      // first, so a second bill for the same order says so
 
       //const b = await this.build(inv.lines.map(l => ({ productId: String(l.productId), qty: l.qty })), toExInputs(inv.exchanges),
         const b = await this.build(inv.lines.map(toLineInput), toExInputs(inv.exchanges),
@@ -407,6 +416,9 @@ export class PosService implements OnModuleInit {
       const number = await this.nextNumber(inv.branchId, inv.taxMode === 'NON_GST' ? 'BOS' : 'INV', session, finalizedAt);
       let negativeStock = false;
       b.lines = await this.settleLines(b.lines, { invoiceId: String(inv._id), invoiceNumber: number, branchId: String(inv.branchId) }, user, session);
+      // A custom order: the bill closes it. The piece of a karigar has left his account already, so nobody has to say where it came from.
+      const order = inv.orderId ? await this.orders.billed(inv.orderId, { id: inv._id, number, branchId: inv.branchId, customerId: inv.customerId, lines: b.lines }, user, session) : null;
+      if (order?.done?.fromKarigar) await this.productsSvc.madeToOrder(String(order._id), { orderId: order._id, orderNo: order.orderNo, karigar: order.karigar }, user.id, session);
       for (const l of b.lines) {
         try {
           const mv = await this.inventory.move({ productId: String(l.productId), branchId: String(inv.branchId), type: 'SALE',
@@ -469,7 +481,7 @@ export class PosService implements OnModuleInit {
       const done = await this.model.findOneAndUpdate({ _id: inv._id, status: 'DRAFT' }, {
         $set: { status: 'FINAL', locked: true, number, lines: b.lines, exchanges: b.exchanges, exchangeIds, dairy: b.dairy, dairyLedgerIds, gold: b.gold, goldLedgerIds, loyalty: b.loyalty.points ? b.loyalty : undefined, metalAccount: b.metalAccount.fineMg ? { metal: 'GOLD', ...b.metalAccount } : undefined, loyaltyEarned, advancePaise: b.advancePaise, duePaise,
           totals: b.totals, rates: b.rates, payments: dto.payments, finalizedAt, finalizedBy: new Types.ObjectId(user.id),
-          contentHash: hash, ...(dto.remarks !== undefined && { remarks: dto.remarks }),
+          ...(order && { orderNo: order.orderNo }), contentHash: hash, ...(dto.remarks !== undefined && { remarks: dto.remarks }),
           ...(opts.offline && { offline: true, provisionalNo: opts.offline.provisionalNo, deviceId: opts.offline.deviceId, negativeStock }) },
       }, { new: true, session });
       if (!done) throw new ConflictException('Invoice was modified concurrently');
@@ -712,6 +724,7 @@ export class PosService implements OnModuleInit {
         status: inv.status,
         date: inv.finalizedAt ?? inv.createdAt,
         photos: inv.printPhotos !== false,
+        ...(inv.orderNo && { orderNo: inv.orderNo }),
         taxMode: inv.taxMode ?? 'GST',
         ...(inv.type === 'CREDIT_NOTE' && {
           reason: inv.reason,

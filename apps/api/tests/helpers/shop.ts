@@ -16,7 +16,7 @@ export async function makeShop() {
     ...(await import('../../src/modules/suppliers/suppliers.service')), ...(await import('../../src/modules/suppliers/purchases.service')), ...(await import('../../src/modules/loans/loans.service')), ...(await import('../../src/modules/karigar/karigar.service')),
     ...(await import('../../src/modules/metal/metal.service')), ...(await import('../../src/modules/daybook/daybook.service')), ...(await import('../../src/modules/accounts/accounts.service')), ...(await import('../../src/modules/dairy/dairy.service')),
     ...(await import('../../src/modules/gold/gold.service')), ...(await import('../../src/modules/bulk/bulk.service')), ...(await import('../../src/modules/loyalty/loyalty.service')), ...(await import('../../src/modules/inventory/inventory.service')),
-    ...(await import('../../src/modules/exchange/raw-inventory.service')), ...(await import('../../src/modules/diamond/diamond.service')), ...(await import('../../src/modules/transfers/transfers.service')), ...(await import('../../src/modules/huid/huid.service')), ...(await import('../../src/modules/catalog/products.service')), ...(await import('../../src/modules/item-source/item-source.service')),
+    ...(await import('../../src/modules/exchange/raw-inventory.service')), ...(await import('../../src/modules/diamond/diamond.service')), ...(await import('../../src/modules/transfers/transfers.service')), ...(await import('../../src/modules/huid/huid.service')), ...(await import('../../src/modules/catalog/products.service')), ...(await import('../../src/modules/item-source/item-source.service')), ...(await import('../../src/modules/orders/orders.service')),
   } as any;
   const A = id(), B = id(), CUST = id(), CAT = id(), SUB = id(), HIDDEN = id(), user: AuthUser = { id: id(), name: 'Admin', role: 'ADMIN', branchIds: [A, B] };
   const side = () => ({ issuedFineMg: 0, receivedFineMg: 0, returnedFineMg: 0 });
@@ -25,7 +25,7 @@ export async function makeShop() {
     loans: withDefaults(() => ({ interestPaidPaise: 0, principalPaidPaise: 0 })), loanTxns: new Fake(), karigars: withDefaults(() => ({ fineGoldMg: 0, fineSilverMg: 0, cashPaise: 0, active: true })), jobs: withDefaults(() => ({ GOLD: side(), SILVER: side(), labourPaise: 0 })), karigarLedger: new Fake(), holdings: new Fake(),
     metalAccounts: new Fake(), metalLedger: new Fake(), rawTransfers: new Fake(), cash: new Fake(), accounts: new Fake(), ledger: new Fake(), schemes: withDefaults(() => ({ balancePaise: 0, paidPaise: 0 })), dairyPayments: new Fake(), dairyLedger: new Fake(),
     lots: uniqueRequest(), lotMoves: new Fake(), gold: uniqueRequest(), goldLedger: new Fake(), points: new Fake(), pointsLedger: new Fake(), config: new Fake(), stock: new Fake(), stockMoves: new Fake(), raw: new Fake(), rawMoves: new Fake(),
-    stones: new Fake(), pieces: new Fake(), products: withDefaults(() => ({ active: true })), categories: new Fake(), transfers: withDefaults(() => ({ status: 'PENDING', history: [] })), counters: new Fake(), huids: withDefaults(() => ({ status: 'IN_STOCK', events: [] })), invoices: new Fake(),
+    stones: new Fake(), pieces: new Fake(), products: withDefaults(() => ({ active: true })), categories: new Fake(), transfers: withDefaults(() => ({ status: 'PENDING', history: [] })), counters: new Fake(), huids: withDefaults(() => ({ status: 'IN_STOCK', events: [] })), invoices: new Fake(), orders: withDefaults(() => ({ status: 'NEW', advances: [], designs: [], history: [] })),
   };
   // MongoDB runs conflicting transactions one after the other: the loser is retried
   const base = fakeConn(...Object.values(db)); let queue: Promise<any> = Promise.resolve();
@@ -46,6 +46,7 @@ export async function makeShop() {
     diamond: new S.DiamondService(db.stones, db.pieces, db.products, conn, inventory, products, numbering, branches), huid, transfers: new S.TransfersService(db.transfers, db.products, conn, inventory, branches, numbering, huid),
   } as Record<string, any>;
   services.itemSource = new S.ItemSourceService(db.products, conn, products, inventory, branches, bulk, services.purchases, suppliers, services.transfers);
+  services.orders = new S.OrdersService(db.orders, conn, numbering, branches, customers, accounts, services.karigar, bulk);
 
   await db.categories.create([{ _id: new Types.ObjectId(CAT), name: 'Chains', parentId: null, active: true }]);
   const ids: Record<string, string> = { A, B, CUST, CAT, SUB, HIDDEN };
@@ -63,6 +64,10 @@ export async function makeShop() {
   await add('LOT', db.lots, { lotNo: 'BK-0', branchId: new Types.ObjectId(A), categoryId: new Types.ObjectId(CAT), metal: 'GOLD', karat: 22, purityPct: 91.6, pieces: 10, netMg: 50_000, remainingPieces: 10, remainingNetMg: 50_000, status: 'OPEN', source: { kind: 'MANUAL' } });
   await add('GOLD', db.gold, { entitlementNo: 'GL-0', customerId: new Types.ObjectId(CUST), branchId: new Types.ObjectId(A), karat: 22, ratePerGramPaise: 900_000, goldMg: 5_000, remainingMg: 4_000, redeemedMg: 1_000, status: 'ACTIVE', source: { kind: 'PAYMENT' } });
   await add('LOAN', db.loans, { loanNo: 'LN-0', branchId: new Types.ObjectId(A), customerId: new Types.ObjectId(CUST), principalPaise: 5_000_000, outstandingPaise: 5_000_000, ratePctPerMonth: 2, startDate: '2026-01-01', maturityDate: '2027-01-01', accruedUpTo: '2026-01-01', interestDuePaise: 0, status: 'ACTIVE', items: [], totalValuePaise: 10_000_000 });
+  const order = { customerId: new Types.ObjectId(CUST), branchId: new Types.ObjectId(A), item: { name: 'Bridal ring', metal: 'GOLD', karat: 22, pieces: 1, weightMg: 8_000 }, estimatePaise: 6_500_000, deliveryDate: '2099-01-10' }, made = { karigarId: new Types.ObjectId(ids.KAR), karigar: 'Ramesh' };
+  await add('ORDER', db.orders, { ...order, orderNo: 'CO-0' }); await add('ORDER_OUT', db.orders, { ...order, ...made, orderNo: 'CO-00', status: 'WITH_KARIGAR', jobNo: 'KJ-00' });
+  await add('ORDER_JOB', db.jobs, { jobNo: 'KJ-00', karigarId: made.karigarId, branchId: order.branchId, orderId: new Types.ObjectId(ids.ORDER_OUT), orderNo: 'CO-00', status: 'OPEN', description: 'CO-00: Bridal ring' }); await db.orders.updateOne({ orderNo: 'CO-00' }, { $set: { jobId: new Types.ObjectId(ids.ORDER_JOB) } });
+  await add('ORDER_DONE', db.orders, { ...order, orderNo: 'CO-000', status: 'READY', done: { netMg: 7_900, grossMg: 8_000, fromKarigar: false, at: new Date() } });
   /** Everything in the books, without ids and times. */
   const books = () => strip(Object.fromEntries(Object.entries(db).map(([k, f]) => [k, f.docs])));
   return { db, conn, ids, user, services, books };
@@ -83,6 +88,9 @@ export const ENTRIES: Record<string, { body: (i: Shop['ids']) => any; other: obj
   'metal given to a karigar': { body: () => ({ metal: 'GOLD', karat: 22, netMg: 10_000, fromRawStock: true }), other: { netMg: 1 }, save: (s, b) => s.services.karigar.issue(s.ids.JOB, b, s.user) },
   'goods from a karigar': { body: i => ({ metal: 'GOLD', karat: 22, netMg: 9_000, labourPaise: 50_000, categoryId: i.CAT, pieces: 4 }), other: { pieces: 5 }, save: (s, b) => s.services.karigar.receive(s.ids.JOB, b, s.user) },
   'metal back from a karigar': { body: () => ({ metal: 'GOLD', karat: 22, netMg: 1_000, toRawStock: true }), other: { netMg: 2_000 }, save: (s, b) => s.services.karigar.returnMetal(s.ids.JOB, b, s.user) },
+  'custom order with advance': { body: i => ({ branchId: i.A, customerId: i.CUST, item: { name: 'Nose pin', metal: 'GOLD', karat: 18, pieces: 1, weightMg: 1_200 }, estimatePaise: 1_500_000, deliveryDate: '2099-02-01', advance: { amountPaise: 500_000, mode: 'UPI' } }), other: { estimatePaise: 1_400_000 }, save: (s, b) => s.services.orders.create(b, s.user) },
+  'custom order given to a karigar at once': { body: i => ({ branchId: i.A, customerId: i.CUST, item: { name: 'Payal', metal: 'SILVER', purityPct: 92.5, pieces: 2 }, deliveryDate: '2099-02-01', karigarId: i.KAR }), other: { deliveryDate: '2099-02-02' }, save: (s, b) => s.services.orders.create(b, s.user) },
+  'more advance for an order': { body: () => ({ amountPaise: 200_000, mode: 'CASH' }), other: { mode: 'UPI' }, save: (s, b) => s.services.orders.addAdvance(s.ids.ORDER, b, s.user) },
   'karigar payment': { body: i => ({ branchId: i.A, amountPaise: 100_000, mode: 'CASH' }), other: { mode: 'UPI' }, save: (s, b) => s.services.karigar.pay(s.ids.KAR, b, s.user) },
   'shop expense': { body: i => ({ branchId: i.A, day: '2026-12-20', kind: 'EXPENSE', mode: 'CASH', amountPaise: 40_000, category: 'Tea' }), other: { kind: 'OTHER_OUT' }, save: (s, b) => s.services.dayBook.createEntry(b, s.user) },
   'metal deposit': { body: i => ({ customerId: i.CUST, branchId: i.A, metal: 'GOLD', karat: 22, netMg: 10_000, toRawStock: true }), other: { netMg: 11_000 }, save: (s, b) => s.services.metal.deposit(b, s.user) },

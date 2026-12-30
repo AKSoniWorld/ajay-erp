@@ -11,6 +11,7 @@ import { KarigarService } from '../karigar/karigar.service';
 import { LoansService } from '../loans/loans.service';
 import { istDay, MessagingService } from '../messaging/messaging.service';
 import { CreateReminderDto, SendReminderDto } from './dto/reminder.dto';
+import { OrdersService } from '../orders/orders.service';
 import { Reminder } from './reminder.schema';
 
 const oid = (s: any) => new Types.ObjectId(String(s));
@@ -18,10 +19,10 @@ const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00
 /** An unpaid customer due is reminded about once it is this many days old. */
 export const DUE_REMINDER_AFTER_DAYS = 15;
 
-export type ReminderKind = 'BIRTHDAY' | 'ANNIVERSARY' | 'DAIRY_DUE' | 'DUE_PAYMENT' | 'LOAN_DUE' | 'KARIGAR_JOB' | 'CUSTOM';
+export type ReminderKind = 'BIRTHDAY' | 'ANNIVERSARY' | 'DAIRY_DUE' | 'DUE_PAYMENT' | 'LOAN_DUE' | 'KARIGAR_JOB' | 'ORDER' | 'CUSTOM';
 export interface ReminderItem {
   key: string; kind: ReminderKind; title: string; dueDate: string; daysAway: number; customerId?: string; customerName?: string; mobile?: string; amountPaise?: number;
-  ref?: { schemeId?: string; loanId?: string; jobId?: string; reminderId?: string }; canMessage: boolean; overdue: boolean;
+  ref?: { schemeId?: string; loanId?: string; jobId?: string; orderId?: string; reminderId?: string }; canMessage: boolean; overdue: boolean;
 }
 
 /**
@@ -36,7 +37,7 @@ export class RemindersService {
     @InjectModel(DairyScheme.name) private schemes: Model<DairyScheme>,
     @InjectModel(CustomerAccount.name) private accounts: Model<CustomerAccount>,
     @InjectModel(CustomerLedger.name) private ledger: Model<CustomerLedger>,
-    private loans: LoansService, private karigars: KarigarService, private messaging: MessagingService,
+    private loans: LoansService, private karigars: KarigarService, private messaging: MessagingService, private orders: OrdersService,
   ) {}
 
   private scope(user: AuthUser, branchId?: string): Types.ObjectId[] | undefined {
@@ -76,6 +77,8 @@ export class RemindersService {
       push({ key: `LOAN:${l.loanId}`, kind: 'LOAN_DUE', title: `Loan ${l.loanNo} ${l.overdue ? 'is past its due date' : 'falls due'} — owed ${formatINR(l.totalToClosePaise)}`, dueDate: l.maturityDate, customerId: l.customerId, amountPaise: l.totalToClosePaise, ref: { loanId: l.loanId }, canMessage: true });
     // karigar jobs past due
     for (const j of await this.karigars.overdueJobs(ids, today)) push({ key: `JOB:${j.jobId}`, kind: 'KARIGAR_JOB', title: `Job ${j.jobNo} with ${j.karigar} is overdue — ${j.description}`, dueDate: j.dueDate, ref: { jobId: j.jobId }, canMessage: false });
+    // custom orders to be handed over
+    for (const o of await this.orders.dueRows(ids, today, days)) push({ key: `ORDER:${o.orderId}`, kind: 'ORDER', title: o.title, dueDate: o.dueDate, customerId: o.customerId, ref: { orderId: o.orderId }, canMessage: false });
     // hand-written reminders
     const cf: Record<string, any> = { status: 'OPEN', dueDate: { $lte: addDays(today, days) } };
     if (ids) cf.$or = [{ branchId: { $in: ids } }, { branchId: { $exists: false } }];

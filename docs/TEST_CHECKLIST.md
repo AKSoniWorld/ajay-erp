@@ -42,6 +42,15 @@ Use three accounts: **Admin**, an **Owner** of branch A, and **Sales staff** of 
 18. [ ] Use ₹500 of the dairy balance on a bill → the system asks to confirm the **bonus will be cancelled**; confirm → scheme shows bonus cancelled.
 19. [ ] Customer page: statements for advance, due, dairy and purchases agree with what you did.
 
+### Custom orders
+C1. [ ] As Staff: **Custom orders → New order** for a new customer. A mobile number with 9 digits, or one that starts with 1, is refused with the reason; `+91 98765 43210` is accepted. Add two design photos and ₹20,000 advance → the order opens; the slip shows estimate, advance and day; the day book has the advance.
+C2. [ ] As Owner: give it to a karigar, **Give metal** 12 g → the karigar page shows it. **Send the work to the karigar** → the slip has the designs, no price and no customer.
+C3. [ ] **Ready** with 10.250 g and ₹1,500 labour → his gold goes down, his labour goes up, no new combined stock.
+C4. [ ] **Make the bill** → customer, weight, making charge and advance are there. Finish → the bill shows the order number, the order shows the bill number, and the customer's advance is used.
+C5. [ ] A second order: **Cancel** → the advance is still in the customer's account.
+C6. [ ] **Needs a change** on a ready order: *Close the job* is refused on the karigar page until the piece is ready again.
+C7. [ ] On the phone: menu → *Custom orders* → the same steps; *Add photo of the design* offers camera and gallery.
+
 ## D. Bill types, returns, integrity
 20. [ ] Switch to branch B and make a bill: it is a **bill of supply** (no GST, `…-BS-…` number).
 21. [ ] Owner: **Return items** on a bill with two items → return one: its price, share of discount and GST are shown; stock and HUID come back; credit note issued. Return the other later → both credit notes together equal the bill. Staff do not see the button.

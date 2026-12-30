@@ -8,7 +8,7 @@ import type { QuoteProduct } from './pricing';
 export interface NewItem { name: string; metal: 'GOLD' | 'SILVER' | 'DIAMOND'; karat?: 24 | 22 | 18; purityPct?: number; grossMg: number; netMg?: number; stoneValuePaise?: number; hsn?: string }
 type Making = { makingType?: 'PER_GRAM' | 'FLAT' | 'PERCENT'; makingValue?: number };
 
-const GOLD_PURITY: Record<number, number> = { 24: 100, 22: 91.6, 18: 75 };
+export const GOLD_PURITY: Record<number, number> = { 24: 100, 22: 91.6, 18: 75 };
 
 /** What is wrong with the details, or null. */
 export function newItemProblem(i: NewItem): string | null {

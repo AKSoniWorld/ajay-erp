@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
+import { MobileField, mobileOk } from '@/components/ui/MobileField';
 
 export interface Vendor { _id: string; name: string; mobile?: string; active?: boolean }
 /** All suppliers, by name. The server gives them 100 at a time. */
@@ -16,7 +17,7 @@ export const vendorLabel = (v: Vendor) => `${v.name}${v.mobile ? ` · ${v.mobile
 /** The vendor behind a product: chosen from the suppliers, or added here with name and mobile. */
 export function VendorField({ value, onChange, disabled, label = 'Vendor / supplier (optional)', hint, none = 'None' }: { value: string; onChange: (id: string) => void; disabled?: boolean; label?: string; hint?: string; none?: string }) {
   const qc = useQueryClient(), vendors = useVendors(), [adding, setAdding] = useState(false), [name, setName] = useState(''), [mobile, setMobile] = useState('');
-  const badMobile = mobile !== '' && !/^[6-9]\d{9}$/.test(mobile);
+  const badMobile = !mobileOk(mobile, true);
   const add = useMutation({
     mutationFn: () => api<Vendor>('/suppliers', { body: { name: name.trim(), ...(mobile && { mobile }) } }),
     onSuccess: async v => { await qc.invalidateQueries({ queryKey: ['suppliers'] }); onChange(v._id); setAdding(false); setName(''); setMobile(''); },
@@ -32,7 +33,7 @@ export function VendorField({ value, onChange, disabled, label = 'Vendor / suppl
       {adding && (
         <div className="mt-2 space-y-3 rounded-lg border border-line p-3">
           <Field label="Name of the vendor"><Input value={name} onChange={e => setName(e.target.value)} /></Field>
-          <Field label="Mobile (optional)" error={badMobile ? 'Enter a 10-digit mobile number' : undefined}><Input inputMode="numeric" maxLength={10} value={mobile} onChange={e => setMobile(e.target.value.replace(/\D/g, ''))} /></Field>
+          <MobileField label="Mobile (optional)" optional value={mobile} onChange={setMobile} />
           {add.error && <p className="text-sm text-danger" role="alert">{(add.error as Error).message}</p>}
           <Button type="button" disabled={name.trim().length < 2 || badMobile} busy={add.isPending} onClick={() => add.mutate()}>Save vendor</Button>
           <p className="text-xs text-muted">Address and GSTIN can be added later under Suppliers &amp; purchases.</p>

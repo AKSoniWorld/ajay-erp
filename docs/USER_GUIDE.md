@@ -25,6 +25,15 @@ Good to know: the net payable is always a whole rupee, with the small difference
 **Discount:** sales staff see how much they may take off the bill. The admin or the branch's owner sets this under **Money → Staff discount limit**. A lowered making charge counts too. For more, ask the owner to make the bill.
 **PAN:** you can add it to a customer (optional). It is then printed on that customer's bills. A **GSTIN** can be added too, for a customer who buys for a business; it is printed on GST bills.
 
+## Custom orders (jewellery made for one customer)
+Open **Custom orders** (on the phone: menu → *Custom orders*).
+1. **New order**: choose the customer, or press *New customer* and type name and mobile number. Then what is to be made, gold or silver, karat, estimated weight and cost, delivery date, remark, photos of the design, and the advance. Under the cost you see what the metal is worth at today's rate. Print or send the **order slip**.
+2. **Give to a karigar** (Owner/Admin): choose him and the day. **Give metal** writes down what he takes. **Send the work to the karigar** shares a slip with the designs; it shows no price and no customer.
+3. **Ready: the piece is back** (Owner/Admin): type the real weight and his labour. Tick *All left-over metal is back* when his job is settled. **Tell the customer on WhatsApp** opens a message.
+4. **Make the bill**: the till opens with the customer, the piece with its real weight, and the advance already taken off. Check the making charge, take the rest of the money and finish.
+
+If something has to be altered, or the weight was typed wrongly, press **Needs a change**. **Cancel the order** keeps the advance in the customer's account. Late orders are counted in red, and everything that is due soon is under **Reminders**.
+
 ## When the internet is down
 New bill keeps working. A yellow bar says *Working offline*. Prices are worked out on the device with the last saved rates, and the bill is saved on the device ("Saved on this device") with a **provisional receipt** (OFF-… number) — give that to the customer; it is not a tax invoice. Advance balances are not available offline. **Dairy** also works: find the scheme, press **Collect**, print the slip.
 When the connection returns the bills are sent by themselves (see the **Sync** pill at the top). The official bill number is issued then. If a bill cannot be accepted — for example the rate changed in between and the amount no longer matches — it appears under **Sync → Needs your decision**. An Owner or the Admin sees what the customer paid and what the system expected, and presses **Finish at ₹…, as the customer paid**. The date of the sale is kept.

@@ -4,12 +4,13 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDate, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsString, Matches, Max,
   MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
-import { GSTIN_REGEX, INDIAN_MOBILE_REGEX } from '@ajay/shared';
+import { GSTIN_REGEX } from '@ajay/shared';
+import { OptionalMobile } from '../../../common/dto/mobile';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
 
 export class CreateSupplierDto {
   @IsString() @MinLength(2) name: string;
-  @IsOptional() @Matches(INDIAN_MOBILE_REGEX) mobile?: string;
+  @OptionalMobile() mobile?: string;
   @IsOptional() @IsString() @MaxLength(300) address?: string;
   @IsOptional() @Matches(GSTIN_REGEX) gstin?: string;
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;

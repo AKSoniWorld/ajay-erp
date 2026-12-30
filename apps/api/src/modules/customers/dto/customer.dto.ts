@@ -1,14 +1,15 @@
 import { PartialType } from '@nestjs/mapped-types';
 import { IsBoolean, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { GSTIN_REGEX, INDIAN_MOBILE_REGEX, PAN_REGEX } from '@ajay/shared';
+import { GSTIN_REGEX, PAN_REGEX } from '@ajay/shared';
+import { Mobile } from '../../../common/dto/mobile';
 
 /** Capitals without spaces; an empty text means no PAN. */
 export const cleanPan = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/\s/g, '').toUpperCase() || null : value);
 
 export class CreateCustomerDto {
   @IsString() @MinLength(2) name: string;
-  @Matches(INDIAN_MOBILE_REGEX, { message: 'mobile must be a valid 10-digit Indian number' }) mobile: string;
+  @Mobile() mobile: string;
   @IsOptional() @IsString() @MaxLength(300) address?: string;
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
   /** Optional; null or an empty text removes it. */

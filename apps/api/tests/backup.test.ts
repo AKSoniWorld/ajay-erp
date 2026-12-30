@@ -46,6 +46,11 @@ suite('a good backup', () => {
     expect(status()).toMatchObject({ status: 'ok', lastError: '', encrypted: false, sets: 1 }); expect(status().lastSuccessAt).toMatch(/^\d{4}-\d\d-\d\dT/); expect(status().lastDb.bytes).toBeGreaterThan(4);
     expect(readdirSync(backups).some(n => n.startsWith('.work-'))).toBe(false);                      // no half-finished leftovers
   });
+  it('clears away what a backup left behind when the server was switched off in the middle of it, but not one that is running', () => {
+    const at = (name: string, hours: number) => { const d = join(backups, name); mkdirSync(d); writeFileSync(join(d, 'db.gz'), 'half'); const t = new Date(Date.now() - hours * 3_600_000); utimesSync(d, t, t); };
+    at('.work-2020-01-01-000000', 24); at('.work-now', 0); expect(run().status).toBe(0);
+    expect(readdirSync(backups).filter(n => n.startsWith('.work-'))).toEqual(['.work-now']);
+  });
 });
 
 suite('a bad backup', () => {

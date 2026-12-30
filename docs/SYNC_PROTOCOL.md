@@ -87,9 +87,10 @@ The Android app (repo `ajay-jewellers-android-app`, version 3.7 and later) is a 
 
 ### Pages of the ERP inside the app (3.13)
 The app's menu **Advanced** opens the web panel's own pages in a window inside the app, so every feature is there with one set of rules. They need a connection.
-- **Recognised by** `window.AjayApp` (`lib/phone.ts`), which only the app provides. The other side is `ErpPageActivity.java` in the app's repo; change both together. `/in-app.json` tells the app that this ERP is new enough; an older one answers with its start page.
+- **Recognised by** `window.AjayApp` (`lib/phone.ts`), which only the app provides. The other side is `ErpPageActivity.java` in the app's repo; change both together. `/in-app.json` tells the app that this ERP is new enough (`pagesForTheApp`: 1 = the pages, 2 = custom orders too; the app asks for the number that a page needs, `ErpScreens.level`); an older one answers with its start page.
 - **Sign-in**: the page gets the app's user, branch and access token, and asks the app for a new token when one is refused. The refresh code never leaves the app: used twice, it would end the session. Nothing of it is stored in the page.
 - **No second offline copy**: the page has no service worker and downloads no catalogue. Its outbox still works for a bill that is cut off while it is being finished and for `useSaveOnce`; the app is told how many entries are open and does not let anybody sign out before they are settled.
 - **Files and prints** go to the phone: PDFs are opened, reports and *Send* open the share list, tags use Android's print screen.
 - **Look**: `app/PhoneFrame.tsx` leaves out the header and the menu. The rules under `.in-app` in `index.css` turn tables with more than three columns into cards (`lib/phoneTables.ts` reads the headings) and windows into sheets. A new page needs nothing extra if it uses the usual `<table>` with a `<thead>` and `Modal`.
 - **A new page in the menu** (`lib/nav.ts`) also goes into the app's `erp/ErpScreens.java`.
+- **Custom orders** (3.14) are such a page with its own row in the app's menu: `/orders`. Its bill is made on `/pos?order=<id>`. A bill sent with `orderId` closes the order; the order's piece is the line whose `productId` is the order's id. The app's own till does not send `orderId`.

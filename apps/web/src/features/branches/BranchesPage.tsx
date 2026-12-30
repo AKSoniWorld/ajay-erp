@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { INDIAN_STATES } from '@/lib/states';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
+import { MobileField, mobileOk } from '@/components/ui/MobileField';
 import { Modal } from '@/components/ui/Modal';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
@@ -43,7 +44,7 @@ function BranchForm({ branch, onClose, onSaved }: { branch: any | null; onClose:
   const gstin = f.gstin.trim().toUpperCase();
   const gstinBad = f.registered && gstin !== '' && !GSTIN.test(gstin);
   const needsGstin = !!branch && branch.gstRegistered === false && f.registered && !gstin;           // an unregistered branch becoming registered must give its GSTIN
-  const valid = f.name.trim().length >= 2 && (branch || (/^[A-Za-z0-9]{2,6}$/.test(f.code) && /^[A-Za-z0-9]{2,6}$/.test(f.prefix))) && !gstinBad && !needsGstin && (!f.whatsapp || /^[6-9]\d{9}$/.test(f.whatsapp));
+  const valid = f.name.trim().length >= 2 && (branch || (/^[A-Za-z0-9]{2,6}$/.test(f.code) && /^[A-Za-z0-9]{2,6}$/.test(f.prefix))) && !gstinBad && !needsGstin && mobileOk(f.whatsapp, true);
 
   const save = useMutation({
     mutationFn: () => {
@@ -75,7 +76,7 @@ function BranchForm({ branch, onClose, onSaved }: { branch: any | null; onClose:
           {branch && branch.gstRegistered !== f.registered && <p className="text-warn">Changing this affects every new bill. Drafts already open will ask to be re-saved. Old bills keep the type they were issued under.</p>}
         </fieldset>
 
-        <Field label="WhatsApp number for customer enquiries" hint="10-digit mobile"><Input inputMode="numeric" maxLength={10} value={f.whatsapp} onChange={e => set('whatsapp', e.target.value.replace(/\D/g, ''))} /></Field>
+        <MobileField label="WhatsApp number for customer enquiries" hint="10-digit mobile" optional value={f.whatsapp} onChange={v => set('whatsapp', v)} />
         <Field label="Old gold on customer papers" hint="Showing the total fine weight as well lets a customer work out your rate, so the amount alone is the default.">
           <select className={inputCls} value={f.exchangeDisplay} onChange={e => set('exchangeDisplay', e.target.value)}><option value="AMOUNT">Amount only</option><option value="AMOUNT_AND_FINE_WEIGHT">Amount and total fine weight</option></select></Field>
 

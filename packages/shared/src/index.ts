@@ -27,7 +27,6 @@ export const hasPermission = (role: Role, p: Permission) => ROLE_PERMISSIONS[rol
 
 export interface AuthUser { id: string; name: string; role: Role; branchIds: string[] }
 
-export const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 /** Income-tax PAN: 5 letters, 4 digits, 1 letter (capitals). */
 export const PAN_REGEX = /^[A-Z]{5}\d{4}[A-Z]$/;
 export const GSTIN_REGEX = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
@@ -41,8 +40,10 @@ export type Paper = (typeof PAPERS)[number];
 
 export * from './catalogue';
 export * from './loan';
+export * from './mobile';
 export * from './money-in';
 export * from './new-item';
+export * from './order';
 export * from './pricing';
 export * from './returns';
 export * from './offline';

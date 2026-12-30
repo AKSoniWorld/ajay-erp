@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { dateTimeIST, formatINR, grams, rupeesToPaise, todayIST } from '@/lib/format';
 import { useActiveBranch } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, inputCls } from '@/components/ui/Field';
+import { MobileField, mobileOk } from '@/components/ui/MobileField';
 import { Modal } from '@/components/ui/Modal';
 import { UnsureWindow } from '@/components/ui/UnsureEntry';
 import { PayModeOptions } from '@/components/ui/PayMode';
@@ -62,9 +64,9 @@ function AddKarigar({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   const m = useMutation({ mutationFn: () => api('/karigars', { body: { name: name.trim(), ...(mobile && { mobile }), ...(address && { address }) } }), onSuccess: onDone });
   return (
     <Modal title="Add karigar" onClose={onClose}>
-      <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Mobile"><Input inputMode="tel" value={mobile} onChange={e => setMobile(e.target.value)} /></Field><Field label="Address (optional)"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
+      <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} /></Field><MobileField label="Mobile (optional)" optional value={mobile} onChange={setMobile} /><Field label="Address (optional)"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
       {m.error && <p className="text-sm text-danger" role="alert">{(m.error as Error).message}</p>}
-      <Button variant="primary" className="w-full" busy={m.isPending} disabled={name.trim().length < 2} onClick={() => m.mutate()}>Save</Button>
+      <Button variant="primary" className="w-full" busy={m.isPending} disabled={name.trim().length < 2 || !mobileOk(mobile, true)} onClick={() => m.mutate()}>Save</Button>
     </Modal>);
 }
 
@@ -119,7 +121,8 @@ function PayLabour({ karigarId, branchId, owed, onClose, onDone }: { karigarId: 
     </Modal>);
 }
 
-function JobDialog({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+/** One job: metal given and back, labour, wastage. A custom order opens its job here too; its piece is received there, with “Ready”. */
+export function JobDialog({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const qc = useQueryClient(), q = useQuery({ queryKey: ['karigar-job', id], queryFn: () => api<any>(`/karigar-jobs/${id}`) });
   const [act, setAct] = useState<null | 'issue' | 'receive' | 'return'>(null);
   const refresh = () => { qc.invalidateQueries({ queryKey: ['karigar-job', id] }); onChanged(); setAct(null); };
@@ -129,11 +132,12 @@ function JobDialog({ id, onClose, onChanged }: { id: string; onClose: () => void
   const row = (label: string, m: any) => m.lostFineMg !== undefined && (m.lostFineMg !== 0 || m.pct !== 0) ? <div>{label}: {grams(m.lostFineMg)} fine lost ({m.pct}%)</div> : null;
   return (
     <Modal title={`${j.jobNo} — ${j.karigar?.name}`} onClose={onClose}>
+      {j.orderId && <p className="rounded bg-gold-wash px-3 py-2 text-sm">For the custom order <Link className="font-medium underline" to={`/orders?open=${j.orderId}`} onClick={onClose}>{j.orderNo}</Link>. {j.pieceBack ? 'Its piece is back.' : 'When the piece is back, press “Ready” there.'}</p>}
       <p className="text-sm text-muted">{j.description} · {j.status === 'OPEN' ? 'Open' : `Closed ${j.closedAt ? dateTimeIST(j.closedAt) : ''}`}</p>
       {(['GOLD', 'SILVER'] as const).map(m => (j[m].issuedFineMg || j[m].receivedFineMg || j[m].returnedFineMg) ? <div key={m} className="rounded border border-line p-3 text-sm"><div className="font-medium">{m === 'GOLD' ? 'Gold' : 'Silver'} (fine weight)</div>
         <div className="mt-1 text-muted">Given {grams(j[m].issuedFineMg)} · Goods back {grams(j[m].receivedFineMg)} · Returned {grams(j[m].returnedFineMg)}</div><div className="mt-1 font-medium">{row(j.status === 'OPEN' ? 'Not accounted for yet' : 'Wastage', j.summary[m])}</div></div> : null)}
       <p className="text-sm">Labour charged so far: <b className="num">{formatINR(j.labourPaise)}</b></p>
-      {j.status === 'OPEN' && <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={() => setAct('issue')}>Give metal</Button><Button onClick={() => setAct('receive')}>Receive goods</Button><Button onClick={() => setAct('return')}>Metal returned</Button><Button variant="ghost" busy={close.isPending} onClick={() => close.mutate()}>Close the job</Button></div>}
+      {j.status === 'OPEN' && <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={() => setAct('issue')}>Give metal</Button>{(!j.orderId || j.pieceBack) && <Button onClick={() => setAct('receive')}>Receive goods</Button>}<Button onClick={() => setAct('return')}>Metal returned</Button>{(!j.orderId || j.pieceBack) && <Button variant="ghost" busy={close.isPending} onClick={() => close.mutate()}>Close the job</Button>}</div>}
       {close.error && <p className="text-sm text-danger" role="alert">{(close.error as Error).message}</p>}
       <ul className="space-y-1 text-sm text-muted">{j.ledger.map((e: any) => <li key={e._id}>{dateTimeIST(e.at)} · {KIND[e.kind]} {e.netMg ? `${grams(e.netMg)} ${e.metal === 'GOLD' ? '' : 'silver '}${e.purityPct ? `(${e.purityPct}%)` : ''}` : ''}{e.cashPaise ? ` · labour ${formatINR(e.cashPaise)}` : ''}</li>)}</ul>
       {act && <Move kind={act} jobId={id} onClose={() => setAct(null)} onDone={refresh} />}

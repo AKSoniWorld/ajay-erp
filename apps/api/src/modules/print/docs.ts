@@ -130,7 +130,7 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
         C(shop, { bold: true, fontSize: 12 * scale }), ...(T.tagline ? [C(T.tagline)] : []), ...(br.address ? [C(br.address)] : []), ...T.extraHeaderLines.map(x => C(x)),
         ...(br.whatsappNumber ? [C(`Mobile: ${br.whatsappNumber}`)] : []), ...(!nonGst && br.gstin ? [C(`GSTIN: ${br.gstin}`, { bold: true })] : []),
         C(title, { bold: true, fontSize: 10 * scale, margin: [0, 4, 0, 0] }), ...(T.subtitle ? [C(T.subtitle)] : []), line,
-        { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? '-'}`, bold: true }, { text: `Date: ${dateStr(doc.date)}` },
+        { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? '-'}`, bold: true }, { text: `Date: ${dateStr(doc.date)}` }, ...(doc.orderNo ? [{ text: `Order no: ${doc.orderNo}` }] : []),
         ...(nonGst ? [] : [{ text: `Place of supply: ${br.state ?? ''}${code ? ` (${code})` : ''}` }]), ...(doc.againstInvoice ? [{ text: `Against invoice: ${doc.againstInvoice}` }] : []),
         { text: `Billed to: ${cu?.name ?? 'Walk-in customer'}${cu?.mobile ? `, ${cu.mobile}` : ''}` }, ...(cu?.address ? [{ text: cu.address }] : []), ...(cu?.pan ? [{ text: `PAN: ${cu.pan}` }] : []), ...(cu?.gstin && !nonGst ? [{ text: `GSTIN: ${cu.gstin}` }] : []), line,
         ...items.map(i => ({ margin: [0, 0, 0, 4], columns: [{ width: '*', stack: [{ text: `${i.name}${(i.qty ?? 1) > 1 ? ` x ${i.qty}` : ''}`, bold: true }, ...(T.columns.sku ? [{ text: i.sku }] : []), { text: facts(i) },
@@ -178,6 +178,7 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
         { width: 'auto', stack: [
           { text: `${isCN ? 'Credit note' : 'Invoice'} no: ${doc.number ?? '-'}`, bold: true, alignment: 'right' },
           { text: `Date: ${dateStr(doc.date)}`, alignment: 'right' },
+          ...(doc.orderNo ? [{ text: `Order no: ${doc.orderNo}`, alignment: 'right' }] : []),
           ...(nonGst ? [] : [{ text: `Place of supply: ${br.state ?? ''}${code ? ` (${code})` : ''}`, alignment: 'right' }]),
           ...(doc.againstInvoice ? [{ text: `Against invoice: ${doc.againstInvoice}`, alignment: 'right' }] : [])] },
       ], margin: [0, 0, 0, 8] },
@@ -196,12 +197,12 @@ export function buildInvoiceDoc(view: any, o: DocOpts) {
 }
 
 export interface ReceiptData {
-  title: string; receiptNo: string; date: Date | string;
+  title: string; receiptNo: string; numberLabel?: string; date: Date | string;       // numberLabel: 'Receipt no' unless something else is said
   branch: { name: string; address?: string; gstin?: string; receiptPaper?: Paper };
   customer: { name: string; mobile?: string };
-  rows: [string, string][]; amountPaise: number; amountLabel?: string;
+  rows: [string, string][]; amountPaise?: number; amountLabel?: string;             // without an amount: a paper that is not about money
   partyLabel?: string;                                       // 'Received from' unless something else is said
-  images?: string[];                                         // pictures of pledged jewellery; not on the thermal roll
+  images?: string[];                                         // pictures of pledged jewellery or of an ordered design; not on the thermal roll
   note?: string;
 }
 
@@ -212,9 +213,9 @@ export function buildReceiptDoc(r: ReceiptData, o: DocOpts) {
     const line = { canvas: [{ type: 'line', x1: 0, y1: 2, x2: ROLL.text, y2: 2, lineWidth: 0.7, dash: { length: 2 } }], margin: [0, 2, 0, 4] }, C = (text: string, extra: object = {}) => ({ text, alignment: 'center', ...extra });
     return { ...rollPage(o), info: { title: `${r.title} ${r.receiptNo}` }, content: [
       C(r.branch.name, { bold: true, fontSize: 12 }), ...(r.branch.address ? [C(r.branch.address)] : []), ...(r.branch.gstin ? [C(`GSTIN: ${r.branch.gstin}`)] : []), C(r.title, { bold: true, fontSize: 10, margin: [0, 4, 0, 0] }), line,
-      { text: `Receipt no: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}` }, { text: who }, line,
+      { text: `${r.numberLabel ?? 'Receipt no'}: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}` }, { text: who }, line,
       { table: { widths: ['*', 'auto'], body: r.rows.map(([k, v]) => [k, { text: v, alignment: 'right' }]) }, layout: 'noBorders' }, line,
-      { text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 10 }, { text: amountInWords(r.amountPaise) }, ...(r.note ? [{ text: r.note, margin: [0, 4, 0, 0] }] : []),
+      ...(r.amountPaise === undefined ? [] : [{ text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 10 }, { text: amountInWords(r.amountPaise) }]), ...(r.note ? [{ text: r.note, margin: [0, 4, 0, 0] }] : []),
       { text: `For ${r.branch.name}`, alignment: 'right', bold: true, margin: [0, 8, 0, 0] }, { text: 'Authorised signatory', alignment: 'right', margin: [0, 16, 0, 0] } ] };
   }
   const perRow = paper === 'A4' ? 5 : 4, size = Math.floor((W - (perRow - 1) * 6) / perRow), shown = r.images ?? [], pictures: any[] = [];
@@ -227,11 +228,11 @@ export function buildReceiptDoc(r: ReceiptData, o: DocOpts) {
       ...(r.branch.gstin ? [{ text: `GSTIN: ${r.branch.gstin}` }] : []),
       { canvas: [{ type: 'line', x1: 0, y1: 4, x2: W, y2: 4, lineWidth: 0.7 }], margin: [0, 2, 0, 8] },
       { text: r.title, style: 'title', margin: [0, 0, 0, 6] },
-      { columns: [{ text: `Receipt no: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}`, alignment: 'right' }], margin: [0, 0, 0, 6] },
+      { columns: [{ text: `${r.numberLabel ?? 'Receipt no'}: ${r.receiptNo}`, bold: true }, { text: `Date: ${dateStr(r.date)}`, alignment: 'right' }], margin: [0, 0, 0, 6] },
       { text: who, margin: [0, 0, 0, 8] },
       { table: { widths: ['*', 'auto'], body: r.rows.map(([k, v]) => [k, { text: v, alignment: 'right' }]) }, layout: 'lightHorizontalLines' },
-      { text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 12, margin: [0, 10, 0, 2] },
-      { text: amountInWords(r.amountPaise), style: 'small' },
+      ...(r.amountPaise === undefined ? [] : [{ text: `${r.amountLabel ?? 'Amount received'}: ${inr(r.amountPaise, o.symbol)}`, bold: true, fontSize: 12, margin: [0, 10, 0, 2] },
+        { text: amountInWords(r.amountPaise), style: 'small' }]),
       ...(r.note ? [{ text: r.note, style: 'small', margin: [0, 4, 0, 0] }] : []),
       ...pictures,
       { text: `For ${r.branch.name}`, alignment: 'right', bold: true, margin: [0, 28, 0, 0] },

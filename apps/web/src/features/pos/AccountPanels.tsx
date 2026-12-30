@@ -35,12 +35,13 @@ export function DairyPanel({ schemes, rows, onChange, firstRef }: { schemes: Sch
 }
 
 /** Money the customer paid us earlier (advance) and wants to adjust against this bill. */
-export function AdvancePanel({ balance, text, onChange, max }: { balance: number; text: string; onChange: (t: string) => void; max: number }) {
+export function AdvancePanel({ balance, text, onChange, max, note }: { balance: number; text: string; onChange: (t: string) => void; max: number; note?: string }) {
   return (
     <section>
       <div className="mb-2 text-sm font-medium">Advance paid earlier</div>
       <div className="rounded border border-line bg-paper p-3">
         <div className="flex justify-between text-sm"><span className="text-muted">Balance</span><span>{formatINR(balance)}</span></div>
+        {note && <p className="mt-1 text-xs text-warn">{note}</p>}
         <div className="mt-2 flex gap-2">
           <input aria-label="Advance to use" inputMode="decimal" placeholder="₹ to use" value={text} onChange={e => onChange(e.target.value)} className={`${inputCls} num`} />
           <button className="whitespace-nowrap text-sm text-gold-deep underline" onClick={() => onChange((Math.min(balance, max) / 100).toFixed(2))}>Use all</button>

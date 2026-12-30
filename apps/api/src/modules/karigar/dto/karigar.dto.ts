@@ -1,17 +1,18 @@
 import { IsBoolean, IsIn, IsInt, IsMongoId, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { OptionalMobile } from '../../../common/dto/mobile';
 import { PageQueryDto } from '../../../common/dto/page-query.dto';
 import { PAY_MODES, PayMode } from '@ajay/shared';
 
 const MG = 100_000_000;
 export class CreateKarigarDto {
   @IsString() @MinLength(2) @MaxLength(80) name: string;
-  @IsOptional() @Matches(/^[0-9+\- ]{6,15}$/) mobile?: string;
+  @OptionalMobile() mobile?: string;
   @IsOptional() @IsString() @MaxLength(200) address?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
 }
 export class UpdateKarigarDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(80) name?: string;
-  @IsOptional() @Matches(/^[0-9+\- ]{6,15}$/) mobile?: string;
+  @OptionalMobile() mobile?: string;
   @IsOptional() @IsString() @MaxLength(200) address?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   @IsOptional() @IsBoolean() active?: boolean;

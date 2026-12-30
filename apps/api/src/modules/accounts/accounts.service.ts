@@ -74,11 +74,19 @@ export class AccountsService {
     return once<EntryAnswer>(dto.requestId, id => this.earlier(customerId, 'ADVANCE_RECEIPT', dto, id), () => this.conn.transaction(async session => {
       // if (dto.mode === 'CASH' && (await this.dairy.cashToday(customerId, session)) + dto.amountPaise >= CASH_LIMIT_PAISE)
       //   throw new BadRequestException(CASH_MSG);
-      const receiptNo = await this.nextNo(dto.branchId, 'AR', session);
-      const a = await this.move(customerId, 'ADVANCE', dto.amountPaise, { kind: 'ADVANCE_RECEIPT', mode: dto.mode, ref: dto.ref,
-        receiptNo, branchId: oid(dto.branchId), note: dto.note, requestId: dto.requestId, createdBy: oid(user.id) }, session);
-      return { receiptNo, advancePaise: a.advancePaise, duePaise: a.duePaise };
+      return this.advanceIn(customerId, dto, user, session);
     }));
+  }
+  /** Money paid before the purchase, inside the caller's transaction (also used by custom orders). It has its own receipt and is part of the day book. */
+  async advanceIn(customerId: string, i: AdvanceDto, user: AuthUser, session: ClientSession) {
+    const receiptNo = await this.nextNo(i.branchId, 'AR', session);
+    const a = await this.move(customerId, 'ADVANCE', i.amountPaise, { kind: 'ADVANCE_RECEIPT', mode: i.mode, ref: i.ref,
+      receiptNo, branchId: oid(i.branchId), note: i.note, requestId: i.requestId, createdBy: oid(user.id) }, session);
+    return { receiptNo, advancePaise: a.advancePaise, duePaise: a.duePaise };
+  }
+  /** What the customer has paid in advance and not used yet. */
+  async advanceOf(customerId: string): Promise<number> {
+    return (await this.accounts.findOne({ customerId: oid(customerId) }).lean())?.advancePaise ?? 0;
   }
 
   async refundAdvance(customerId: string, dto: AdvanceRefundDto, user: AuthUser) {

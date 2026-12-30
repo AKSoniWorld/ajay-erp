@@ -4,7 +4,7 @@ import { Unsure, forgetEntry, refusedEntry, savedText, sendEntry } from '@/offli
 import { Button } from './Button';
 import { Modal } from './Modal';
 
-const numberOf = (r: any) => r?.voucherNo ?? r?.entry?.voucherNo ?? r?.receiptNo ?? r?.entitlementNo ?? r?.loanNo ?? r?.lotNo ?? r?.jobNo ?? r?.transferNo ?? r?.schemeNo ?? r?.number;
+const numberOf = (r: any) => r?.voucherNo ?? r?.entry?.voucherNo ?? r?.receiptNo ?? r?.entitlementNo ?? r?.loanNo ?? r?.lotNo ?? r?.orderNo ?? r?.jobNo ?? r?.transferNo ?? r?.schemeNo ?? r?.number;
 
 /** An earlier entry without a clear answer: check it (it is saved if it was not, and never twice) or drop it. */
 export function UnsureEntry({ u }: { u: Unsure }) {

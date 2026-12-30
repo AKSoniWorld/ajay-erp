@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { useDebounced } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Field';
+import { MobileField, mobileOk } from '@/components/ui/MobileField';
 import { Modal } from '@/components/ui/Modal';
 
 export function CustomersPage() {
@@ -43,7 +44,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: any; o
     <Modal title={customer ? 'Edit customer' : 'Add customer'} onClose={onClose}>
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
         <Field label="Name"><Input autoFocus value={name} onChange={e => setName(e.target.value)} /></Field>
-        <Field label="Mobile number"><Input inputMode="numeric" maxLength={10} value={mobile} onChange={e => setMobile(e.target.value.replace(/\D/g, ''))} /></Field>
+        <MobileField value={mobile} onChange={setMobile} />
         <Field label="Address"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
         <Field label="PAN (optional)" hint="Printed on this customer's bills" error={panBad ? 'A PAN looks like ABCDE1234F' : undefined}><Input maxLength={10} value={pan} onChange={e => setPan(e.target.value.toUpperCase())} /></Field>
         <Field label="GSTIN (optional)" hint="For a customer who buys for a business. Printed on his GST bills." error={gstBad ?? undefined}><Input maxLength={18} value={gstin} onChange={e => setGstin(e.target.value.toUpperCase())} /></Field>
@@ -54,7 +55,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: any; o
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={optOut} onChange={e => setOptOut(e.target.checked)} />Do not send this customer SMS</label>
         <Field label="Remarks"><Input value={remarks} onChange={e => setRemarks(e.target.value)} /></Field>
         {save.error && <p className="text-sm text-danger" role="alert">{(save.error as Error).message}</p>}
-        <Button type="submit" variant="primary" className="w-full" busy={save.isPending} disabled={name.trim().length < 2 || !/^[6-9]\d{9}$/.test(mobile) || panBad || !!gstBad}>Save</Button>
+        <Button type="submit" variant="primary" className="w-full" busy={save.isPending} disabled={name.trim().length < 2 || !mobileOk(mobile) || panBad || !!gstBad}>Save</Button>
       </form>
     </Modal>);
 }

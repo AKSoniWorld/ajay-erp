@@ -70,6 +70,7 @@ export class Fake {
     if (!d && o.upsert) { d = this.mk({ _id: f._id ?? new Types.ObjectId(), ...Object.fromEntries(Object.entries(f).filter(([k, v]) => !k.startsWith('$') && !(v && typeof v === 'object' && !(v instanceof Types.ObjectId) && !(v instanceof Date)))), ...(u.$setOnInsert ?? {}) }); this.docs.push(d); }
     if (!d) return null; this.apply(d, u); return d;
   }
+  findByIdAndUpdate(id: any, u: any, o: any = {}) { return this.findOneAndUpdate({ _id: id }, u, o); }
   async deleteMany(f: any = {}) { const before = this.docs.length; this.docs = this.docs.filter(d => !this.ok(d, f)); return { deletedCount: before - this.docs.length }; }
   async insertMany(arr: any[]) { return this.createMany(arr); }
   async deleteOne(f: any) { const i = this.docs.findIndex(x => this.ok(x, f)); if (i >= 0) this.docs.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 }; }

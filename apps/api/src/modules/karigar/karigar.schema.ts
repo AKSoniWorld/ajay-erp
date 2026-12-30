@@ -36,6 +36,11 @@ export class KarigarJob {
   @Prop({ default: 0 }) labourPaise: number;
   @Prop({ type: Object }) wastage?: { GOLD: number; SILVER: number };     // fine mg lost, fixed when the job is closed
   @Prop() closedAt?: Date;
+  /** The custom order this work is for. Its finished piece goes to that customer and not into stock. Taken off when the order is cancelled. */
+  @Prop({ type: Types.ObjectId, index: true }) orderId?: Types.ObjectId;
+  @Prop() orderNo?: string;
+  /** The piece of that order is in the shop. Not while he still makes it, and not any more when it went back to him for a change. */
+  @Prop() pieceBack?: boolean;
   @Prop({ type: Types.ObjectId }) createdBy?: Types.ObjectId;
   createdAt: Date;
 }

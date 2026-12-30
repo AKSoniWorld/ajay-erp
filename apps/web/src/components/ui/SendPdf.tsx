@@ -20,7 +20,7 @@ export function SendPdf({ path, filename, text, mobile, label = 'Send to custome
     }
     await downloadFile(path, filename);
     const link = whatsappLink(mobile, text);
-    if (!link) return `${filename} is downloaded. This customer has no valid mobile number.`;
+    if (!link) return `${filename} is downloaded. No valid mobile number is saved, so WhatsApp was not opened.`;
     window.open(link, '_blank', 'noopener');
     return `${filename} is downloaded. Attach it in WhatsApp.`;
   } });

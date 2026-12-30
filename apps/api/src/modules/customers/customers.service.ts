@@ -15,7 +15,13 @@ export class CustomersService {
   async create(dto: CreateCustomerDto, actorId: string) {
     this.checkGstin(dto.gstin, dto.pan);
     try { return await this.model.create({ ...dto, createdBy: new Types.ObjectId(actorId) }); }
-    catch (e: any) { if (e.code === 11000) throw new ConflictException('Mobile already registered'); throw e; }
+    catch (e: any) { throw await this.taken(e, dto.mobile); }
+  }
+  /** The number belongs to one customer: says whose it is. Any other error stays as it is. */
+  private async taken(e: any, mobile?: string) {
+    if (e?.code !== 11000) return e;
+    const who = await this.model.findOne({ mobile }).lean();
+    return new ConflictException(`This mobile number is already saved for ${who?.name ?? 'another customer'}`);
   }
   /** Existing customer with this mobile wins (never overwritten, only a missing PAN or GSTIN is filled in); otherwise create. */
   async upsertByMobile(dto: CreateCustomerDto, actorId: string) {
@@ -55,11 +61,12 @@ export class CustomersService {
     return c;
   }
   async update(id: string, dto: UpdateCustomerDto) {
+    if (dto.mobile === null) throw new BadRequestException('Enter the mobile number');      // every customer is known by it
     if (dto.gstin || (dto.pan && dto.gstin === undefined)) { const c = await this.findOne(id); this.checkGstin(dto.gstin ?? c.gstin, dto.pan === undefined ? c.pan : dto.pan); }
     try {
       const c = await this.model.findByIdAndUpdate(id, { $set: dto }, { new: true });
       if (!c) throw new NotFoundException('Customer not found');
       return c;
-    } catch (e: any) { if (e.code === 11000) throw new ConflictException('Mobile already registered'); throw e; }
+    } catch (e: any) { throw await this.taken(e, dto.mobile); }
   }
 }

@@ -13,6 +13,7 @@ import { DayBookPage } from '@/features/daybook/DayBookPage';
 import { DiamondPage } from '@/features/diamond/DiamondPage';
 import { KarigarPage } from '@/features/karigar/KarigarPage';
 import { LoansPage } from '@/features/loans/LoansPage';
+import { OrdersPage } from '@/features/orders/OrdersPage';
 import { RawMetalPage } from '@/features/metal/RawMetalPage';
 import { LoyaltyPage } from '@/features/loyalty/LoyaltyPage';
 import { MessagesPage } from '@/features/messages/MessagesPage';
@@ -75,6 +76,7 @@ export function App() {
           <Route path="gold" element={<GoldPage />} />
           <Route path="diamonds" element={<DiamondPage />} />
           <Route path="loans" element={<LoansPage />} />
+          <Route path="orders" element={<OrdersPage />} />
           <Route path="raw-metal" element={<RawMetalPage />} />
           <Route path="karigar" element={<KarigarPage />} />
           <Route path="reminders" element={<RemindersPage />} />
